@@ -9,6 +9,37 @@
         hour: '2-digit', minute: '2-digit', hour12: false
     });
 
+    // Elements that had notes when the line was deleted, with those notes in order.
+    function noteGroups(entry) {
+        return entry.items
+            .map((item, index) => ({ item, notes: entry.notes?.[index] || [] }))
+            .filter(group => group.notes.length);
+    }
+
+    function createNotes(groups) {
+        const list = document.createElement('ul');
+        list.className = 'history-notes';
+        list.setAttribute('aria-label', '메모');
+        groups.forEach(group => {
+            const item = document.createElement('li');
+            item.className = 'history-note-group';
+            const label = document.createElement('span');
+            label.className = 'history-note-item';
+            label.textContent = group.item;
+            const notes = document.createElement('ul');
+            notes.className = 'history-note-list';
+            group.notes.forEach(text => {
+                const note = document.createElement('li');
+                note.className = 'history-note';
+                note.textContent = text;
+                notes.appendChild(note);
+            });
+            item.append(label, notes);
+            list.appendChild(item);
+        });
+        return list;
+    }
+
     function render() {
         const entries = state.plans.getDeletedChains(state.activeCategory);
         dom.activePlans.hidden = state.historyOpen;
@@ -42,13 +73,17 @@
             historyName.className = 'history-chain-name';
             historyName.textContent = entry.name || '이름 없는 라인';
             row.append(heading, historyName, content);
+            const groups = noteGroups(entry);
+            if (groups.length) row.appendChild(createNotes(groups));
             dom.historyList.appendChild(row);
         });
     }
 
     async function deleteEntry(entry, index) {
         if (state.historyDeletePending) return;
-        if (!window.confirm(`이 기록을 영구삭제할까요? 삭제 후에는 복구할 수 없습니다.\n\n${entry.items.join(' → ')}`)) return;
+        const noteCount = noteGroups(entry).reduce((sum, group) => sum + group.notes.length, 0);
+        const noteLine = noteCount ? `\n메모 ${noteCount}개도 함께 지워집니다.` : '';
+        if (!window.confirm(`이 기록을 영구삭제할까요? 삭제 후에는 복구할 수 없습니다.\n\n${entry.items.join(' → ')}${noteLine}`)) return;
         const originalIndex = state.plans.deletedChains.indexOf(entry);
         if (!state.plans.removeDeletedChain(entry)) return;
         state.historyDeletePending = true;

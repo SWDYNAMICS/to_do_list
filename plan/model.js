@@ -40,6 +40,13 @@
             .map(note => ({ id: note.id, text: note.text.trim().slice(0, NOTE_MAX_LENGTH) }));
     }
 
+    // Deleted-line history keeps only the note texts, one list per element.
+    function normalizeNoteTexts(value) {
+        if (!Array.isArray(value)) return [];
+        return value.filter(text => typeof text === 'string' && text.trim())
+            .map(text => text.trim().slice(0, NOTE_MAX_LENGTH));
+    }
+
     function normalizeChainName(value) {
         return typeof value === 'string' ? value.trim().slice(0, 80) : '';
     }
@@ -308,13 +315,24 @@
             const deletedChains = (Array.isArray(data.deletedChains) ? data.deletedChains : [])
                 .filter(entry => entry && typeof entry.deletedAt === 'string'
                     && Number.isFinite(Date.parse(entry.deletedAt)) && Array.isArray(entry.items))
-                .map(entry => ({
-                    category: normalizeCategory(entry.category),
-                    deletedAt: new Date(entry.deletedAt).toISOString(),
-                    createdAt: normalizeCreatedAt(entry.createdAt),
-                    name: normalizeChainName(entry.name),
-                    items: entry.items.filter(item => typeof item === 'string' && item.trim())
-                }))
+                .map(entry => {
+                    // notes[i] belongs to items[i]; records saved before notes were kept have none.
+                    const items = [];
+                    const notes = [];
+                    entry.items.forEach((item, index) => {
+                        if (typeof item !== 'string' || !item.trim()) return;
+                        items.push(item);
+                        notes.push(normalizeNoteTexts(Array.isArray(entry.notes) ? entry.notes[index] : null));
+                    });
+                    return {
+                        category: normalizeCategory(entry.category),
+                        deletedAt: new Date(entry.deletedAt).toISOString(),
+                        createdAt: normalizeCreatedAt(entry.createdAt),
+                        name: normalizeChainName(entry.name),
+                        items,
+                        notes
+                    };
+                })
                 .filter(entry => entry.items.length)
                 .sort((a, b) => Date.parse(b.deletedAt) - Date.parse(a.deletedAt));
             return new PlanCollection(chains, deletedChains);
@@ -350,14 +368,16 @@
             const index = this.chains.findIndex(chain => chain.id === chainId);
             if (index < 0) return null;
             const chain = this.chains[index];
-            const items = chain.toArray().map(node => node.text);
+            const nodes = chain.toArray();
+            const items = nodes.map(node => node.text);
             if (items.length) {
                 this.deletedChains.unshift({
                     category: chain.category,
                     deletedAt: new Date().toISOString(),
                     createdAt: chain.createdAt,
                     name: chain.name || `라인 ${String(this.getChains(chain.category).indexOf(chain) + 1).padStart(2, '0')}`,
-                    items
+                    items,
+                    notes: nodes.map(node => (node.notes || []).map(note => note.text))
                 });
             }
             return this.chains.splice(index, 1)[0];

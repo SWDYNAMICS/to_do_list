@@ -63,3 +63,46 @@ test('escape cancels a note, blank notes are rejected and reordering keeps notes
     await expect(page.locator('.node-title')).toHaveText(['B', 'A']);
     await expect(page.locator('.plan-node').first().locator('.node-note-text')).toHaveText('B의 메모');
 });
+
+test('deleting a line keeps its notes in the deleted history under the element they belonged to', async ({ page }) => {
+    for (const [element, text] of [['A', 'A의 첫 메모'], ['A', 'A의 두 번째 메모'], ['B', 'B의 메모']]) {
+        await page.getByRole('button', { name: `${element} 아래에 메모 달기`, exact: true }).click();
+        await page.getByRole('textbox', { name: `${element} 아래에 달 메모`, exact: true }).fill(text);
+        await page.locator('.note-submit').click();
+    }
+    await page.getByRole('button', { name: '메모 테스트 전체 삭제', exact: true }).click();
+    await expect(page.locator('.node-title')).toHaveCount(0);
+
+    const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('linkedPlans.v3')).deletedChains[0]);
+    expect(stored.items).toEqual(['A', 'B']);
+    expect(stored.notes).toEqual([['A의 첫 메모', 'A의 두 번째 메모'], ['B의 메모']]);
+
+    await page.reload();
+    await page.locator('#historyToggle').click();
+    const entry = page.locator('.history-entry');
+    await expect(entry.locator('.history-chain-name')).toHaveText('메모 테스트');
+    await expect(entry.locator('p')).toHaveText('A → B');
+    await expect(entry.locator('.history-note-item')).toHaveText(['A', 'B']);
+    await expect(entry.locator('.history-note-group').first().locator('.history-note')).toHaveText(['A의 첫 메모', 'A의 두 번째 메모']);
+    await expect(entry.locator('.history-note-group').nth(1).locator('.history-note')).toHaveText('B의 메모');
+
+    const message = new Promise(resolve => page.once('dialog', dialog => {
+        resolve(dialog.message());
+        dialog.dismiss();
+    }));
+    await entry.getByRole('button', { name: /영구삭제/ }).click();
+    expect(await message).toContain('메모 3개도 함께 지워집니다.');
+    await expect(entry).toHaveCount(1);
+});
+
+test('removing the last element keeps that element\'s notes in the history too', async ({ page }) => {
+    await page.getByRole('button', { name: 'B 아래에 메모 달기', exact: true }).click();
+    await page.getByRole('textbox', { name: 'B 아래에 달 메모', exact: true }).fill('마지막 메모');
+    await page.locator('.note-submit').click();
+    await page.getByRole('button', { name: 'A 계획 삭제', exact: true }).click();
+    await page.getByRole('button', { name: 'B 계획 삭제', exact: true }).click();
+    await expect(page.locator('.node-title')).toHaveCount(0);
+    await page.locator('#historyToggle').click();
+    await expect(page.locator('.history-entry p')).toHaveText('B');
+    await expect(page.locator('.history-note')).toHaveText('마지막 메모');
+});

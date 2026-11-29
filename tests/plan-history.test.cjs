@@ -30,6 +30,29 @@ test('deleted line snapshots survive saving, stay separate by category and do no
     assert.ok(Date.parse(restored.deletedChains[0].deletedAt) >= before);
 });
 
+test('deleted line snapshots keep each element\'s notes, and older records load without them', () => {
+    const plans = PlanCollection.empty();
+    const chain = plans.addChain(['씻기', '밥 먹기', '산책'], 'personal', '아침');
+    const [wash, , walk] = chain.toArray();
+    chain.addNote(wash.id, '찬물로');
+    chain.addNote(walk.id, '공원 한 바퀴');
+    chain.addNote(walk.id, '두 번째\n줄');
+    plans.removeChain(chain.id);
+    chain.updateNote(walk.id, walk.notes[0].id, '삭제 후 원본 수정');
+
+    const [entry] = PlanCollection.fromJSON(plans.serialize()).getDeletedChains('personal');
+    assert.deepEqual(plain(entry.items), ['씻기', '밥 먹기', '산책']);
+    assert.deepEqual(plain(entry.notes), [['찬물로'], [], ['공원 한 바퀴', '두 번째\n줄']]);
+
+    const legacy = PlanCollection.fromJSON(JSON.stringify({ chains: [], deletedChains: [
+        { deletedAt: '2026-09-26T00:00:00Z', items: ['예전 기록', '두 번째'] },
+        { deletedAt: '2026-09-25T00:00:00Z', items: ['A', '', 'B', null, 'C'],
+            notes: [['A 메모', '  ', 7], ['빈 항목 메모'], ['  B 메모  '], ['버려질 메모'], 'C 메모', ['남는 메모']] }
+    ] }));
+    assert.deepEqual(plain(legacy.deletedChains.map(record => record.notes)), [[[], []], [['A 메모'], ['B 메모'], []]]);
+    assert.deepEqual(plain(legacy.deletedChains[1].items), ['A', 'B', 'C']);
+});
+
 test('existing saved plans without history continue loading', () => {
     const plans = PlanCollection.empty();
     plans.addChain(['기존 계획']);
