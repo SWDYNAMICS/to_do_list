@@ -4,6 +4,21 @@
     padding: 0;
 }
 
+/* Element delete icons: red removes one element, purple clears the line from its start through it. */
+:root {
+    --delete-one: #d42a20;
+    --delete-one-rgb: 212, 42, 32;
+    --delete-through: #7c3aed;
+    --delete-through-rgb: 124, 58, 237;
+}
+
+:root[data-theme="dark"] {
+    --delete-one: #ff6b63;
+    --delete-one-rgb: 255, 107, 99;
+    --delete-through: #b48cff;
+    --delete-through-rgb: 180, 140, 255;
+}
+
 html {
     scroll-behavior: smooth;
     -webkit-text-size-adjust: 100%;
@@ -753,8 +768,10 @@ input::placeholder {
     white-space: nowrap;
 }
 
+/* The icons give up a little width on narrow cards so the row never overflows. */
 .node-actions {
     display: flex;
+    min-width: 0;
     grid-column: 3;
     grid-row: 1;
     gap: 1px;
@@ -863,7 +880,9 @@ input::placeholder {
 
 .action-button {
     display: inline-grid;
+    flex: 0 1 auto;
     width: 28px;
+    min-width: 22px;
     height: 28px;
     padding: 0;
     place-items: center;
@@ -886,6 +905,24 @@ input::placeholder {
     background: var(--danger-soft);
 }
 
+.node-actions .delete-button {
+    color: var(--delete-one);
+}
+
+.node-actions .delete-button:hover {
+    color: var(--delete-one);
+    background: rgba(var(--delete-one-rgb), 0.12);
+}
+
+.node-actions .delete-through-button {
+    color: var(--delete-through);
+}
+
+.node-actions .delete-through-button:hover {
+    color: var(--delete-through);
+    background: rgba(var(--delete-through-rgb), 0.12);
+}
+
 /* With a mouse, card controls appear on hover or focus so resting cards show only the plan. */
 @media (hover: hover) and (pointer: fine) {
     .node-actions,
@@ -895,6 +932,16 @@ input::placeholder {
 
     .node-actions {
         transition: opacity 0.15s ease;
+    }
+
+    .node-insert {
+        opacity: 0;
+    }
+
+    .plan-node:hover > .node-insert,
+    .node-insert:focus-visible,
+    .node-insert[aria-expanded="true"] {
+        opacity: 1;
     }
 
     .node-card:hover .node-actions,
@@ -907,8 +954,8 @@ input::placeholder {
 }
 
 /* Connectors: an arrow to the next card that fills with color once the step is done. */
-.plan-node:not(:last-child) > .node-card::after,
-.plan-node:not(:last-child)::after {
+.plan-node:not(.is-tail) > .node-card::after,
+.plan-node:not(.is-tail)::after {
     position: absolute;
     z-index: 1;
     background: var(--line-strong);
@@ -916,7 +963,7 @@ input::placeholder {
     transition: background-color 0.4s ease;
 }
 
-.plan-node:not(:last-child) > .node-card::after {
+.plan-node:not(.is-tail) > .node-card::after {
     top: 55px;
     right: calc(-1 * var(--column-gap) - 1px);
     width: var(--column-gap);
@@ -927,16 +974,16 @@ input::placeholder {
     mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 10'%3E%3Cpath d='M1 5h19M16 1.5 20 5l-4 3.5' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 22px 10px no-repeat;
 }
 
-.plan-node:not(:last-child)::after {
+.plan-node:not(.is-tail)::after {
     content: none;
 }
 
 /* The fourth card in a row returns to the start of the next row. */
-.plan-node:nth-child(4n):not(:last-child) > .node-card::after {
+.plan-node:nth-child(4n):not(.is-tail) > .node-card::after {
     content: none;
 }
 
-.plan-node:nth-child(4n):not(:last-child)::after {
+.plan-node:nth-child(4n):not(.is-tail)::after {
     bottom: -25px;
     left: 50%;
     width: 22px;
@@ -947,9 +994,113 @@ input::placeholder {
     mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 20'%3E%3Cpath d='M18 2v6a4 4 0 0 1-4 4H4M8 7.5 3.5 12 8 16.5' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 
-.plan-node.is-complete:not(:last-child) > .node-card::after,
-.plan-node.is-complete:not(:last-child)::after {
+.plan-node.is-complete:not(.is-tail) > .node-card::after,
+.plan-node.is-complete:not(.is-tail)::after {
     background: var(--primary);
+}
+
+/* + on the arrow to the next card: inserts a new element between the two. */
+.node-insert {
+    position: absolute;
+    z-index: 2;
+    top: 55px;
+    right: calc(var(--column-gap) / -2);
+    display: grid;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    place-items: center;
+    border: 1px solid var(--line);
+    border-radius: 50%;
+    color: var(--muted);
+    background: var(--surface);
+    box-shadow: var(--shadow-xs);
+    cursor: pointer;
+    transform: translate(50%, -50%);
+    transition: opacity 0.15s ease, color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.node-insert svg,
+.plan-append-button svg {
+    width: 14px;
+    height: 14px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.2;
+    stroke-linecap: round;
+}
+
+.node-insert:hover,
+.node-insert[aria-expanded="true"] {
+    border-color: var(--primary);
+    color: var(--on-primary);
+    background: var(--primary);
+}
+
+.node-insert:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+}
+
+/* The fourth card wraps to the next row, so its + sits beside the turning arrow. */
+.plan-node:nth-child(4n) > .node-insert {
+    top: auto;
+    right: auto;
+    bottom: -15px;
+    left: calc(50% + 28px);
+    transform: translate(-50%, 50%);
+}
+
+/* The tile after the last card appends to the line. */
+.plan-append {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+}
+
+.plan-append-button {
+    display: flex;
+    width: 100%;
+    min-height: 80px;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border: 1.5px dashed var(--line-strong);
+    border-radius: var(--radius-lg);
+    color: var(--muted);
+    background: transparent;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.plan-append-button:hover {
+    border-color: var(--primary);
+    color: var(--primary);
+    background: rgba(var(--primary-rgb), 0.05);
+}
+
+.plan-append-button:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+}
+
+.plan-append.is-open {
+    padding: 12px;
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+    box-shadow: var(--shadow-xs);
+}
+
+.plan-append .insert-form {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: 0;
 }
 
 /* The element just checked off pops its check and fills the arrow after it. */
@@ -961,8 +1112,8 @@ input::placeholder {
     animation: card-done 0.9s ease-out;
 }
 
-.plan-node.just-completed:not(:last-child) > .node-card::after,
-.plan-node.just-completed:not(:last-child)::after {
+.plan-node.just-completed:not(.is-tail) > .node-card::after,
+.plan-node.just-completed:not(.is-tail)::after {
     animation: connector-fill 0.6s 0.12s ease-out both;
 }
 
@@ -1326,6 +1477,18 @@ input::placeholder {
     font-size: 13px;
     line-height: 1.6;
     white-space: pre-wrap;
+}
+
+.history-partial-tag {
+    display: inline-block;
+    margin-left: 2px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    color: var(--muted);
+    background: rgba(var(--ink-rgb), 0.06);
+    font-size: 11px;
+    font-weight: 600;
+    vertical-align: 1px;
 }
 
 /* Notes the deleted line had, grouped under the element they belonged to. */
@@ -1760,20 +1923,40 @@ input::placeholder {
 
     .plan-list {
         grid-template-columns: minmax(0, 1fr);
-        gap: 28px;
+        gap: 36px;
         min-width: 0;
     }
 
-    .plan-node:not(:last-child) > .node-card::after {
+    .node-insert,
+    .plan-node:nth-child(4n) > .node-insert {
+        top: auto;
+        right: auto;
+        bottom: -18px;
+        left: calc(50% + 34px);
+        width: 32px;
+        height: 32px;
+        transform: translate(-50%, 50%);
+    }
+
+    .node-insert svg {
+        width: 16px;
+        height: 16px;
+    }
+
+    .plan-append-button {
+        min-height: 52px;
+    }
+
+    .plan-node:not(.is-tail) > .node-card::after {
         content: none;
     }
 
     /* Single column: each card points down to the next one. */
-    .plan-node:not(:last-child)::after,
-    .plan-node:nth-child(4n):not(:last-child)::after {
+    .plan-node:not(.is-tail)::after,
+    .plan-node:nth-child(4n):not(.is-tail)::after {
         top: auto;
         right: auto;
-        bottom: -19px;
+        bottom: -23px;
         left: 50%;
         width: 22px;
         height: 10px;
@@ -1789,6 +1972,7 @@ input::placeholder {
 
     .action-button {
         width: 38px;
+        min-width: 32px;
         height: 36px;
     }
 

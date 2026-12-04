@@ -34,7 +34,7 @@
         dom.categoryPanel.setAttribute('aria-labelledby', `${state.activeCategory}Tab`);
     }
 
-    function createInsertForm(chain, node, lineIndex) {
+    function createInsertForm(chain, node, lineIndex, { atEnd = false } = {}) {
         const key = getNodeKey(chain.id, node.id);
         const form = document.createElement('form');
         form.className = 'insert-form';
@@ -51,7 +51,7 @@
         input.className = 'insert-input';
         input.type = 'text';
         input.maxLength = 120;
-        input.placeholder = '뒤에 넣을 계획';
+        input.placeholder = atEnd ? '끝에 이어 붙일 계획' : '사이에 넣을 계획';
         input.required = true;
         input.addEventListener('input', () => input.setCustomValidity(''));
 
@@ -67,6 +67,11 @@
         cancelButton.addEventListener('click', () => {
             state.openInsertKey = null;
             render({ focusActionKey: key });
+        });
+        input.addEventListener('keydown', event => {
+            if (event.key !== 'Escape') return;
+            event.preventDefault();
+            cancelButton.click();
         });
 
         form.addEventListener('submit', event => {
@@ -190,10 +195,10 @@
     // Stroke icons for element and note actions; the accessible name stays on aria-label.
     const ICONS = {
         add: 'M12 5v14M5 12h14',
-        insertAfter: 'M3 12h7M7 8l4 4-4 4M18 8v8M14 12h8',
         note: 'M5 5h14v10H10l-5 4V5zM9 9h6M9 12h3',
         edit: 'M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4',
-        delete: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6'
+        delete: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6',
+        deleteThrough: 'M8 4h12v12M4 8h12v12H4zM8 12l4 4M12 12l-4 4'
     };
 
     function setIcon(button, name, tooltip) {
@@ -351,7 +356,8 @@
     function createPlanNode(chain, node, nodeIndex, positions, lineIndex) {
         const key = getNodeKey(chain.id, node.id);
         const item = document.createElement('li');
-        item.className = `plan-node${node.completed ? ' is-complete' : ''}${state.justCompletedKey === key ? ' just-completed' : ''}`;
+        const isTail = !node.next;
+        item.className = `plan-node${isTail ? ' is-tail' : ''}${node.completed ? ' is-complete' : ''}${state.justCompletedKey === key ? ' just-completed' : ''}`;
 
         const card = document.createElement('article');
         card.className = 'node-card';
@@ -443,23 +449,6 @@
         }
         editButton.setAttribute('aria-label', `${node.text} 계획 수정`);
 
-        const insertButton = createActionButton(
-            '뒤에 추가',
-            'action-button insert-button',
-            () => {
-                const willOpen = state.openInsertKey !== key;
-                closeOpenForms();
-                state.openInsertKey = willOpen ? key : null;
-                render({ focusActionKey: state.openInsertKey ? null : key });
-            }
-        );
-        insertButton.id = `insert-action-${key}`;
-        insertButton.setAttribute('aria-expanded', String(state.openInsertKey === key));
-        if (state.openInsertKey === key) {
-            insertButton.setAttribute('aria-controls', `insert-form-${key}`);
-        }
-        insertButton.setAttribute('aria-label', `${node.text} 뒤에 계획 추가`);
-
         const endNoteKey = getNoteKey(key, null);
         const noteButton = createActionButton('메모', 'action-button note-button', () => {
             const willOpen = state.openNoteKey !== endNoteKey;
@@ -508,11 +497,47 @@
         );
         deleteButton.setAttribute('aria-label', `${node.text} 계획 삭제`);
 
+        // Clears the line from its start through this element and keeps what was cleared in the history.
+        const deleteThroughButton = createActionButton(
+            '여기까지 삭제',
+            'action-button delete-button delete-through-button',
+            () => {
+                const nodes = chain.toArray();
+                const count = nodes.findIndex(item => item.id === node.id) + 1;
+                if (!count) return;
+                if (count > 1 && !window.confirm(`처음부터 ‘${node.text}’까지 ${count}개 계획을 삭제할까요?\n삭제한 계획은 메모와 함께 삭제 내역에 남습니다.`)) return;
+                const chainIndex = state.plans.getChains(chain.category).findIndex(itemChain => itemChain.id === chain.id);
+                const removed = state.plans.removeThrough(chain.id, node.id);
+                if (!removed) return;
+
+                let focusNodeKey = null;
+                let focusChainId = null;
+                if (state.plans.findChain(chain.id)) {
+                    focusNodeKey = getNodeKey(chain.id, chain.head);
+                } else {
+                    const remainingChains = state.plans.getChains(chain.category);
+                    focusChainId = remainingChains[chainIndex]?.id
+                        || remainingChains[chainIndex - 1]?.id
+                        || null;
+                }
+
+                closeOpenForms();
+                savePlans();
+                render({
+                    focusNodeKey,
+                    focusChainId,
+                    focusInput: !focusNodeKey && !focusChainId
+                });
+                announce(`처음부터 ${node.text}까지 ${removed.length}개 계획을 삭제 내역으로 옮겼습니다.`);
+            }
+        );
+        deleteThroughButton.setAttribute('aria-label', `처음부터 ${node.text}까지 삭제`);
+
         setIcon(editButton, 'edit', '수정');
-        setIcon(insertButton, 'insertAfter', '뒤에 추가');
         setIcon(noteButton, 'note', '메모 달기');
         setIcon(deleteButton, 'delete', '삭제');
-        actions.append(editButton, insertButton, noteButton, deleteButton);
+        setIcon(deleteThroughButton, 'deleteThrough', '여기까지 삭제');
+        actions.append(editButton, noteButton, deleteButton, deleteThroughButton);
         content.append(checkLabel, actions);
         card.append(meta, content);
 
@@ -520,7 +545,7 @@
             card.appendChild(createEditForm(chain, node));
         }
 
-        if (state.openInsertKey === key) {
+        if (state.openInsertKey === key && !isTail) {
             card.appendChild(createInsertForm(chain, node, lineIndex));
         }
 
@@ -530,6 +555,47 @@
             item.classList.add('has-notes');
             item.appendChild(notes);
         }
+        if (!isTail) item.appendChild(createInsertButton(key, node));
+        return item;
+    }
+
+    function toggleInsert(key) {
+        const willOpen = state.openInsertKey !== key;
+        closeOpenForms();
+        state.openInsertKey = willOpen ? key : null;
+        render({ focusActionKey: state.openInsertKey ? null : key });
+    }
+
+    // A + on the arrow to the next card puts a new element between the two.
+    function createInsertButton(key, node) {
+        const button = createActionButton('사이에 추가', 'node-insert', () => toggleInsert(key));
+        button.id = `insert-action-${key}`;
+        button.setAttribute('aria-expanded', String(state.openInsertKey === key));
+        if (state.openInsertKey === key) button.setAttribute('aria-controls', `insert-form-${key}`);
+        button.setAttribute('aria-label', `${node.text} 뒤에 계획 추가`);
+        setIcon(button, 'add', '사이에 추가');
+        return button;
+    }
+
+    // The tile after the last card appends to the line, and holds the form while it is open.
+    function createAppendTile(chain, tail, lineIndex, lineTitle) {
+        const key = getNodeKey(chain.id, tail.id);
+        const item = document.createElement('li');
+        item.className = 'plan-append';
+        if (state.openInsertKey === key) {
+            item.classList.add('is-open');
+            item.appendChild(createInsertForm(chain, tail, lineIndex, { atEnd: true }));
+            return item;
+        }
+        const button = createActionButton('', 'plan-append-button', () => toggleInsert(key));
+        button.id = `insert-action-${key}`;
+        button.setAttribute('aria-expanded', 'false');
+        button.setAttribute('aria-label', `${lineTitle} 끝에 계획 추가`);
+        setIcon(button, 'add', '끝에 추가');
+        const text = document.createElement('span');
+        text.textContent = '추가';
+        button.appendChild(text);
+        item.appendChild(button);
         return item;
     }
 
@@ -666,6 +732,7 @@
         nodes.forEach((node, nodeIndex) => {
             list.appendChild(createPlanNode(chain, node, nodeIndex, positions, lineIndex));
         });
+        if (nodes.length) list.appendChild(createAppendTile(chain, nodes[nodes.length - 1], lineIndex, title.textContent));
 
         viewport.appendChild(list);
         section.append(heading, renameForm, scrollHint, viewport);

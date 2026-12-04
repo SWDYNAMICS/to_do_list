@@ -187,6 +187,17 @@
             return target;
         }
 
+        // Cuts the line from its first element through nodeId and returns the cut elements in order.
+        removeThrough(nodeId) {
+            const ordered = this.toArray();
+            const end = ordered.findIndex(node => node.id === nodeId);
+            if (end < 0) return null;
+            const removed = ordered.slice(0, end + 1);
+            this.head = ordered[end + 1]?.id || null;
+            removed.forEach(node => this.nodes.delete(node.id));
+            return removed;
+        }
+
         move(nodeId, targetIndex) {
             const ordered = this.toArray();
             const index = ordered.findIndex(node => node.id === nodeId);
@@ -330,7 +341,8 @@
                         createdAt: normalizeCreatedAt(entry.createdAt),
                         name: normalizeChainName(entry.name),
                         items,
-                        notes
+                        notes,
+                        ...(entry.partial === true && { partial: true })
                     };
                 })
                 .filter(entry => entry.items.length)
@@ -364,23 +376,40 @@
             return this.chains.find(chain => chain.id === chainId) || null;
         }
 
+        // Text-only record of deleted elements and their notes; partial marks a line that lives on.
+        recordDeleted(chain, nodes, partial = false) {
+            if (!nodes.length) return;
+            this.deletedChains.unshift({
+                category: chain.category,
+                deletedAt: new Date().toISOString(),
+                createdAt: chain.createdAt,
+                name: chain.name || `라인 ${String(this.getChains(chain.category).indexOf(chain) + 1).padStart(2, '0')}`,
+                items: nodes.map(node => node.text),
+                notes: nodes.map(node => (node.notes || []).map(note => note.text)),
+                ...(partial && { partial: true })
+            });
+        }
+
         removeChain(chainId) {
             const index = this.chains.findIndex(chain => chain.id === chainId);
             if (index < 0) return null;
             const chain = this.chains[index];
-            const nodes = chain.toArray();
-            const items = nodes.map(node => node.text);
-            if (items.length) {
-                this.deletedChains.unshift({
-                    category: chain.category,
-                    deletedAt: new Date().toISOString(),
-                    createdAt: chain.createdAt,
-                    name: chain.name || `라인 ${String(this.getChains(chain.category).indexOf(chain) + 1).padStart(2, '0')}`,
-                    items,
-                    notes: nodes.map(node => (node.notes || []).map(note => note.text))
-                });
-            }
+            this.recordDeleted(chain, chain.toArray());
             return this.chains.splice(index, 1)[0];
+        }
+
+        // Deletes a line's elements up to and including nodeId into the history; cutting the last element deletes the line.
+        removeThrough(chainId, nodeId) {
+            const chain = this.findChain(chainId);
+            const nodes = chain ? chain.toArray() : [];
+            const end = nodes.findIndex(node => node.id === nodeId);
+            if (end < 0) return null;
+            if (end === nodes.length - 1) {
+                this.removeChain(chainId);
+                return nodes;
+            }
+            this.recordDeleted(chain, nodes.slice(0, end + 1), true);
+            return chain.removeThrough(nodeId);
         }
 
         getDeletedChains(category) {

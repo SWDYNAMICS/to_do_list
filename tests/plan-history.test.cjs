@@ -53,6 +53,48 @@ test('deleted line snapshots keep each element\'s notes, and older records load 
     assert.deepEqual(plain(legacy.deletedChains[1].items), ['A', 'B', 'C']);
 });
 
+test('deleting through an element cuts the line\'s start into the history and keeps the rest linked', () => {
+    const plans = PlanCollection.empty();
+    const chain = plans.addChain(['A', 'B', 'C', 'D'], 'personal', '앞부분 정리');
+    const [a, b, c, d] = chain.toArray();
+    chain.addNote(b.id, 'B 메모');
+    chain.addNote(d.id, 'D 메모');
+    chain.toggle(a.id);
+
+    assert.equal(plans.removeThrough(chain.id, 'missing'), null);
+    assert.equal(plans.removeThrough('missing', a.id), null);
+    assert.deepEqual(plain(plans.removeThrough(chain.id, c.id).map(node => node.text)), ['A', 'B', 'C']);
+    assert.deepEqual(plain(chain.toArray().map(node => node.text)), ['D']);
+    assert.equal(chain.head, d.id);
+    assert.equal(chain.nodes.size, 1);
+
+    const restored = PlanCollection.fromJSON(plans.serialize());
+    const [entry] = restored.deletedChains;
+    assert.equal(entry.partial, true);
+    assert.equal(entry.name, '앞부분 정리');
+    assert.equal(entry.createdAt, chain.createdAt);
+    assert.deepEqual(plain(entry.items), ['A', 'B', 'C']);
+    assert.deepEqual(plain(entry.notes), [[], ['B 메모'], []]);
+    assert.deepEqual(plain(restored.chains[0].toArray().map(node => [node.text, node.notes.map(note => note.text)])), [['D', ['D 메모']]]);
+
+    // Cutting through the last element is the same as deleting the whole line.
+    assert.deepEqual(plain(plans.removeThrough(chain.id, d.id).map(node => node.text)), ['D']);
+    assert.equal(plans.findChain(chain.id), null);
+    assert.equal(plans.deletedChains[0].partial, undefined);
+    assert.deepEqual(plain(plans.deletedChains.map(record => record.items)), [['D'], ['A', 'B', 'C']]);
+
+    const unnamed = plans.addChain(['첫째', '둘째']);
+    plans.addChain(['다른 라인']);
+    plans.removeThrough(unnamed.id, unnamed.head);
+    assert.equal(plans.deletedChains[0].name, '라인 02');
+    assert.deepEqual(plain(unnamed.toArray().map(node => node.text)), ['둘째']);
+
+    const legacy = PlanCollection.fromJSON(JSON.stringify({ chains: [], deletedChains: [
+        { deletedAt: '2026-09-26T00:00:00Z', items: ['가'], partial: 'yes' }
+    ] }));
+    assert.equal('partial' in legacy.deletedChains[0], false);
+});
+
 test('existing saved plans without history continue loading', () => {
     const plans = PlanCollection.empty();
     plans.addChain(['기존 계획']);

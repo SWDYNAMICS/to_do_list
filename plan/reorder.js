@@ -6,7 +6,7 @@ window.PlanReorder = {
             if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
             event.preventDefault();
             if (pointerActive || !canStart()) return;
-            const items = [...item.parentElement.children];
+            const items = [...item.parentElement.children].filter(element => element.classList.contains('plan-node'));
             const index = items.indexOf(item);
             const target = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
                 : Math.max(0, Math.min(items.length - 1, index + (event.key === 'ArrowLeft' ? -1 : 1)));
@@ -17,7 +17,8 @@ window.PlanReorder = {
             const list = item.parentElement;
             const viewport = list.closest('.chain-viewport');
             const vertical = getComputedStyle(list).gridTemplateColumns.trim().split(/\s+/).length === 1;
-            const others = [...list.children].filter(element => element !== item);
+            // Only element cards are drop targets; the end tile is not.
+            const others = [...list.children].filter(element => element !== item && element.classList.contains('plan-node'));
             if (!others.length) return;
             event.preventDefault();
             handle.focus({ preventScroll: true });

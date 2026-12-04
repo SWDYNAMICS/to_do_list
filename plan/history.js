@@ -72,6 +72,13 @@
             const historyName = document.createElement('strong');
             historyName.className = 'history-chain-name';
             historyName.textContent = entry.name || '이름 없는 라인';
+            if (entry.partial) {
+                // Only the start of this line was deleted; the rest stayed on the board.
+                const tag = document.createElement('span');
+                tag.className = 'history-partial-tag';
+                tag.textContent = '일부 삭제';
+                historyName.append(' ', tag);
+            }
             row.append(heading, historyName, content);
             const groups = noteGroups(entry);
             if (groups.length) row.appendChild(createNotes(groups));
