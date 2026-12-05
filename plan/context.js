@@ -37,6 +37,8 @@
         openEditKey: null,
         openNoteKey: null,
         openNoteEditKey: null,
+        tilDraft: null, // the open "TIL로 보내기" panel: { chainId, title, category, selected, error }
+        tilNotice: null, // the line that just posted to TIL: { chainId, recordId, title }
         justCompletedKey: null, // the element checked off just now gets a short animation
         reorderPending: false,
         editingRoutineId: null,
@@ -90,6 +92,8 @@
         state.openEditKey = null;
         state.openNoteKey = null;
         state.openNoteEditKey = null;
+        state.tilDraft = null;
+        state.tilNotice = null;
     }
 
     function createActionButton(label, className, onClick) {

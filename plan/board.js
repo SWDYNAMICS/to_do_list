@@ -314,6 +314,12 @@
                 const text = document.createElement('p');
                 text.className = 'node-note-text';
                 text.textContent = note.text;
+                const tilTag = note.tilAt ? document.createElement('span') : null;
+                if (tilTag) {
+                    tilTag.className = 'node-note-til';
+                    tilTag.textContent = 'TIL';
+                    tilTag.title = 'TIL로 보낸 메모';
+                }
 
                 const actions = document.createElement('div');
                 actions.className = 'node-note-actions';
@@ -343,7 +349,7 @@
                 setIcon(editButton, 'edit', '수정');
                 setIcon(deleteButton, 'delete', '삭제');
                 actions.append(addButton, editButton, deleteButton);
-                item.append(text, actions);
+                item.append(...[tilTag, text, actions].filter(Boolean));
             }
             list.appendChild(item);
             if (state.openNoteKey === noteKey) list.appendChild(createNoteFormItem(chain, node, note.id));
@@ -712,7 +718,7 @@
         deleteChainButton.setAttribute('aria-label', `${title.textContent} 전체 삭제`);
         setIcon(deleteChainButton, 'delete', '라인 전체 삭제');
 
-        headingActions.append(count, deleteChainButton);
+        headingActions.append(...[count, app.til.createButton(chain, title.textContent), deleteChainButton].filter(Boolean));
         heading.append(titleGroup, headingActions);
 
         const viewport = document.createElement('div');
@@ -735,7 +741,7 @@
         if (nodes.length) list.appendChild(createAppendTile(chain, nodes[nodes.length - 1], lineIndex, title.textContent));
 
         viewport.appendChild(list);
-        section.append(heading, renameForm, scrollHint, viewport);
+        section.append(...[heading, renameForm, app.til.createNotice(chain), app.til.createPanel(chain), scrollHint, viewport].filter(Boolean));
         return section;
     }
 

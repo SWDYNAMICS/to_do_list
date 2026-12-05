@@ -37,7 +37,11 @@
         const seen = new Set();
         return value.filter(note => note && isValidId(note.id) && typeof note.text === 'string'
             && note.text.trim() && !seen.has(note.id) && seen.add(note.id))
-            .map(note => ({ id: note.id, text: note.text.trim().slice(0, NOTE_MAX_LENGTH) }));
+            .map(note => {
+                // tilAt: when the note last went to the TIL desk.
+                const tilAt = normalizeCreatedAt(note.tilAt);
+                return { id: note.id, text: note.text.trim().slice(0, NOTE_MAX_LENGTH), ...(tilAt ? { tilAt } : {}) };
+            });
     }
 
     // Deleted-line history keeps only the note texts, one list per element.
@@ -126,7 +130,19 @@
             if (!note || !cleanText) return null;
             const previousText = note.text;
             note.text = cleanText;
+            // Changed text has not been to TIL yet.
+            if (cleanText !== previousText) delete note.tilAt;
             return { note, previousText };
+        }
+
+        // Marks every note of these elements as sent to the TIL desk; returns how many were marked.
+        markSentToTil(nodeIds, at = new Date().toISOString()) {
+            let marked = 0;
+            nodeIds.forEach(nodeId => (this.nodes.get(nodeId)?.notes || []).forEach(note => {
+                note.tilAt = at;
+                marked += 1;
+            }));
+            return marked;
         }
 
         removeNote(nodeId, noteId) {
