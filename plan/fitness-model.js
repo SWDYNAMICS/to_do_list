@@ -1,8 +1,13 @@
-// Workout sets and protein intake. Independent from the linked plan data.
+// Workout sets, protein intake and nightly sleep. Independent from the linked plan data.
 (function initializeFitnessModel() {
     const DATE_PATTERN = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+    const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+    const DAY_MINUTES = 1440;
     const NAME_MAX_LENGTH = 40;
     const DEFAULT_GOAL = 100;
+    const DEFAULT_SLEEP_GOAL = 420; // minutes
+    // Times offered for the very first sleep record.
+    const DEFAULT_SLEEP_TIMES = Object.freeze({ bedtime: '23:00', wake: '07:00' });
 
     // Each kind decides which numbers a set records.
     const KINDS = Object.freeze({
@@ -17,7 +22,8 @@
         minutes: { min: 0, max: 1440, decimals: 0 },
         km: { min: 0, max: 1000, decimals: 2 },
         grams: { min: 0.1, max: 500, decimals: 1 },
-        goal: { min: 1, max: 500, decimals: 0 }
+        goal: { min: 1, max: 500, decimals: 0 },
+        sleepGoal: { min: 60, max: 960, decimals: 0 } // minutes
     });
 
     const SUGGESTED_EXERCISES = Object.freeze([
@@ -89,13 +95,40 @@
     const chronological = (a, b) => a.date.localeCompare(b.date) || a.at.localeCompare(b.at);
     const roundGrams = value => Math.round(value * 10) / 10;
 
+    // Sleep is a bedtime and a wake-up time on the clock ("HH:MM"), filed under the day it ended.
+    const clockMinutes = time => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+    const isClockTime = value => typeof value === 'string' && TIME_PATTERN.test(value);
+
+    // A bedtime later on the clock than the wake-up time means the night began the day before.
+    function sleepMinutes(bedtime, wake) {
+        if (!isClockTime(bedtime) || !isClockTime(wake)) return 0;
+        return (clockMinutes(wake) - clockMinutes(bedtime) + DAY_MINUTES) % DAY_MINUTES;
+    }
+
+    function readSleepTimes(values = {}) {
+        return sleepMinutes(values.bedtime, values.wake) > 0 ? { bedtime: values.bedtime, wake: values.wake } : null;
+    }
+
+    // A day holds one sleep record; when two devices each made one, the later entry is kept.
+    function latestPerDate(entries) {
+        const latest = new Map();
+        entries.forEach(item => {
+            const kept = latest.get(item.date);
+            if (!kept || kept.at.localeCompare(item.at) < 0) latest.set(item.date, item);
+        });
+        return entries.filter(item => latest.get(item.date) === item);
+    }
+
     class FitnessLog {
-        constructor({ exercises = [], sets = [], goal = DEFAULT_GOAL, foods = null, entries = [] } = {}) {
+        constructor({ exercises = [], sets = [], goal = DEFAULT_GOAL, foods = null, entries = [],
+            sleepGoal = DEFAULT_SLEEP_GOAL, sleepEntries = [] } = {}) {
             this.exercises = exercises;
             this.sets = sets;
             this.proteinGoal = goal;
             this.foods = foods ?? DEFAULT_FOODS.map(food => ({ id: createId(), ...food }));
             this.proteinEntries = entries;
+            this.sleepGoal = sleepGoal;
+            this.sleepEntries = sleepEntries;
         }
 
         static empty() {
@@ -154,12 +187,29 @@
                     .filter(item => item.name && item.grams !== null)
                 : null;
 
+            const sleep = data.sleep && typeof data.sleep === 'object' ? data.sleep : {};
+            const sleepEntries = latestPerDate((Array.isArray(sleep.entries) ? sleep.entries : [])
+                .filter(unique())
+                .filter(item => isDateKey(item.date))
+                .map(item => {
+                    const times = readSleepTimes(item);
+                    return times && {
+                        id: item.id,
+                        date: item.date,
+                        ...times,
+                        at: normalizeTime(item.at) || `${item.date}T00:00:00.000Z`
+                    };
+                })
+                .filter(Boolean));
+
             return new FitnessLog({
                 exercises,
                 sets,
                 goal: readNumber(protein.goal, LIMITS.goal) ?? DEFAULT_GOAL,
                 foods,
-                entries
+                entries,
+                sleepGoal: readNumber(sleep.goal, LIMITS.sleepGoal) ?? DEFAULT_SLEEP_GOAL,
+                sleepEntries
             });
         }
 
@@ -168,7 +218,8 @@
                 version: 1,
                 exercises: this.exercises,
                 sets: this.sets,
-                protein: { goal: this.proteinGoal, foods: this.foods, entries: this.proteinEntries }
+                protein: { goal: this.proteinGoal, foods: this.foods, entries: this.proteinEntries },
+                sleep: { goal: this.sleepGoal, entries: this.sleepEntries }
             };
         }
 
@@ -358,9 +409,59 @@
             const index = this.foods.findIndex(item => item.id === foodId);
             return index < 0 ? null : this.foods.splice(index, 1)[0];
         }
+
+        // `date` is the day the sleep ended: the night of the 7th into the 8th belongs to the 8th.
+        sleepOn(date) {
+            return this.sleepEntries.find(item => item.date === date) || null;
+        }
+
+        static sleepMinutes(entry) {
+            return entry ? sleepMinutes(entry.bedtime, entry.wake) : 0;
+        }
+
+        // Recording a day that already has a sleep replaces its times. `at` is when the record
+        // was last changed, which decides the copy kept when two devices recorded the same day.
+        setSleep(date, bedtime, wake) {
+            const times = isDateKey(date) ? readSleepTimes({ bedtime, wake }) : null;
+            if (!times) return null;
+            const at = new Date().toISOString();
+            const existing = this.sleepOn(date);
+            if (existing) {
+                Object.assign(existing, times, { at });
+                return { entry: existing, created: false };
+            }
+            const entry = { id: createId(), date, ...times, at };
+            this.sleepEntries.push(entry);
+            return { entry, created: true };
+        }
+
+        removeSleep(date) {
+            const index = this.sleepEntries.findIndex(item => item.date === date);
+            return index < 0 ? null : this.sleepEntries.splice(index, 1)[0];
+        }
+
+        // The form opens with the day's own times, else the nearest earlier night's, else the latest.
+        nextSleepTimes(date) {
+            const ordered = [...this.sleepEntries].sort(chronological).reverse();
+            const source = this.sleepOn(date) || ordered.find(item => item.date < date) || ordered[0];
+            return source ? { bedtime: source.bedtime, wake: source.wake } : { ...DEFAULT_SLEEP_TIMES };
+        }
+
+        setSleepGoal(minutes) {
+            const goal = readNumber(minutes, LIMITS.sleepGoal);
+            if (goal === null) return null;
+            this.sleepGoal = goal;
+            return goal;
+        }
     }
 
-    const EMPTY_DATA = Object.freeze({ version: 1, exercises: [], sets: [], protein: { goal: DEFAULT_GOAL, foods: [], entries: [] } });
+    const EMPTY_DATA = Object.freeze({
+        version: 1,
+        exercises: [],
+        sets: [],
+        protein: { goal: DEFAULT_GOAL, foods: [], entries: [] },
+        sleep: { goal: DEFAULT_SLEEP_GOAL, entries: [] }
+    });
     const readData = data => FitnessLog.fromData(data && typeof data === 'object' ? data : EMPTY_DATA).toData();
 
     // Items added, edited or deleted locally since `base` are replayed onto `remote`;
@@ -414,12 +515,17 @@
                 goal: l.protein.goal !== b.protein.goal ? l.protein.goal : r.protein.goal,
                 foods,
                 entries: mergeList(b.protein.entries, l.protein.entries, r.protein.entries)
+            },
+            sleep: {
+                goal: l.sleep.goal !== b.sleep.goal ? l.sleep.goal : r.sleep.goal,
+                entries: mergeList(b.sleep.entries, l.sleep.entries, r.sleep.entries)
             }
         });
     }
 
     window.FitnessModel = Object.freeze({
         mergeData,
+        sleepMinutes,
         KINDS,
         LIMITS,
         NAME_MAX_LENGTH,

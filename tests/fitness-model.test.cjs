@@ -153,11 +153,101 @@ test('invalid stored data is dropped without losing valid records', () => {
             { id: 's3', exerciseId: 'a', date: 'yesterday', weight: 100, reps: 5 },
             { id: 's4', exerciseId: 'a', date: '2026-11-20', weight: -5, reps: 5 }
         ],
-        protein: { goal: 'lots', entries: [{ id: 'p1', date: '2026-11-20', grams: 20 }, { id: 'p2', date: '2026-11-20', grams: 9999 }] }
+        protein: { goal: 'lots', entries: [{ id: 'p1', date: '2026-11-20', grams: 20 }, { id: 'p2', date: '2026-11-20', grams: 9999 }] },
+        sleep: {
+            goal: 5,
+            entries: [
+                { id: 'n1', date: '2026-11-20', bedtime: '23:00', wake: '07:00', at: '2026-11-20T08:00:00Z' },
+                { id: 'n2', date: '2026-11-20', bedtime: '22:00', wake: '06:00', at: '2026-11-20T09:00:00Z' },
+                { id: 'n3', date: '2026-11-19', bedtime: '25:00', wake: '07:00' },
+                { id: 'n4', date: 'today', bedtime: '23:00', wake: '07:00' },
+                { id: 'n5', date: '2026-11-18', bedtime: '07:00', wake: '07:00' }
+            ]
+        }
     });
     assert.deepEqual(plain(restored.exercises.map(item => [item.id, item.kind])), [['a', 'weight'], ['c', 'weight']]);
     assert.deepEqual(plain(restored.sets.map(item => item.id)), ['s1']);
     assert.equal(restored.proteinGoal, 100);
     assert.equal(restored.proteinTotal('2026-11-20'), 20);
+    // Two records for one day keep the later one; impossible times and dates are dropped.
+    assert.deepEqual(plain(restored.sleepEntries.map(item => item.id)), ['n2']);
+    assert.equal(restored.sleepGoal, 420);
     assert.equal(FitnessLog.fromData(null).exercises.length, 0);
+    // A log saved before sleep existed opens with the default goal and no nights.
+    const older = FitnessLog.fromData({ version: 1, exercises: [], sets: [], protein: { goal: 120, foods: [], entries: [] } });
+    assert.deepEqual(plain([older.sleepGoal, older.sleepEntries.length, older.proteinGoal]), [420, 0, 120]);
+});
+
+test('sleep keeps one record per wake-up day and measures across midnight', () => {
+    const { sleepMinutes } = context.window.FitnessModel;
+    const log = FitnessLog.empty();
+    assert.equal(log.sleepGoal, 420);
+    assert.deepEqual(plain(log.nextSleepTimes('2026-11-20')), { bedtime: '23:00', wake: '07:00' });
+
+    assert.equal(log.setSleep('2026-11-20', '23:40', ''), null);
+    assert.equal(log.setSleep('2026-11-20', '24:00', '07:00'), null);
+    assert.equal(log.setSleep('2026-11-20', '07:00', '07:00'), null);
+    assert.equal(log.setSleep('2026-13-01', '23:00', '07:00'), null);
+
+    const night = log.setSleep('2026-11-20', '23:40', '07:10');
+    assert.equal(night.created, true);
+    assert.equal(FitnessLog.sleepMinutes(night.entry), 450);
+    assert.equal(sleepMinutes('01:30', '08:00'), 390);
+    assert.equal(sleepMinutes('23:59', '00:00'), 1);
+    assert.equal(FitnessLog.sleepMinutes(log.sleepOn('2026-11-19')), 0);
+
+    // Recording the same day again replaces its times instead of adding a second record.
+    const again = log.setSleep('2026-11-20', '00:20', '07:10');
+    assert.equal(again.created, false);
+    assert.equal(again.entry.id, night.entry.id);
+    assert.equal(log.sleepEntries.length, 1);
+    assert.equal(FitnessLog.sleepMinutes(log.sleepOn('2026-11-20')), 410);
+    assert.equal(log.setSleep('2026-11-20', '07:10', '07:10'), null);
+    assert.equal(log.sleepOn('2026-11-20').bedtime, '00:20');
+
+    // A day without a record opens with the nearest earlier night, else the latest one.
+    log.setSleep('2026-11-18', '22:30', '06:00');
+    assert.deepEqual(plain(log.nextSleepTimes('2026-11-19')), { bedtime: '22:30', wake: '06:00' });
+    assert.deepEqual(plain(log.nextSleepTimes('2026-11-21')), { bedtime: '00:20', wake: '07:10' });
+    assert.deepEqual(plain(log.nextSleepTimes('2026-11-01')), { bedtime: '00:20', wake: '07:10' });
+
+    assert.equal(log.setSleepGoal(30), null);
+    assert.equal(log.setSleepGoal(480), 480);
+    const restored = FitnessLog.fromData(plain(log.toData()));
+    assert.equal(restored.sleepGoal, 480);
+    assert.deepEqual(plain(restored.sleepOn('2026-11-20')), plain(log.sleepOn('2026-11-20')));
+    assert.equal(log.removeSleep('2026-11-18').wake, '06:00');
+    assert.equal(log.removeSleep('2026-11-18'), null);
+    assert.equal(log.sleepOn('2026-11-18'), null);
+});
+
+test('sleep recorded on two devices merges to one record per day', () => {
+    const { mergeData } = context.window.FitnessModel;
+    const start = FitnessLog.empty();
+    start.setSleep('2026-11-18', '23:00', '07:00');
+    start.setSleep('2026-11-19', '23:00', '07:00');
+    const base = plain(start.toData());
+
+    // Phone: fixes the 18th, deletes the 19th, records the 20th and changes the goal.
+    const phone = FitnessLog.fromData(plain(base));
+    phone.setSleep('2026-11-18', '23:30', '07:00');
+    phone.removeSleep('2026-11-19');
+    phone.setSleep('2026-11-20', '00:10', '06:40');
+    phone.setSleepGoal(450);
+
+    // Computer, meanwhile, also records the 20th. It did so later, so its copy is the one kept.
+    const computer = FitnessLog.fromData(plain(base));
+    const later = computer.setSleep('2026-11-20', '23:50', '07:20').entry;
+
+    const merged = FitnessLog.fromData(mergeData(base, phone.toData(), computer.toData()));
+    assert.deepEqual(plain(merged.sleepEntries.map(item => item.date)).sort(), ['2026-11-18', '2026-11-20']);
+    assert.equal(merged.sleepOn('2026-11-18').bedtime, '23:30');
+    assert.equal(merged.sleepOn('2026-11-20').id, later.id);
+    assert.equal(merged.sleepGoal, 450);
+
+    // Nothing changed here: the server's nights and goal are taken as they are.
+    computer.setSleepGoal(400);
+    const untouched = FitnessLog.fromData(mergeData(base, base, computer.toData()));
+    assert.equal(untouched.sleepGoal, 400);
+    assert.equal(untouched.sleepEntries.length, 3);
 });

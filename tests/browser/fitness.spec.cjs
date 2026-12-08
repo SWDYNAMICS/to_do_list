@@ -16,6 +16,13 @@ test.beforeEach(async ({ page }) => {
 
 const logSets = page => page.locator('.log-set');
 
+// Neither clock time is cut off inside its field.
+const timesFit = page => page.evaluate(() => [...document.querySelectorAll('.time-input')].every(input => {
+    const field = input.closest('.stepper-value').getBoundingClientRect();
+    const box = input.getBoundingClientRect();
+    return box.left >= field.left && box.right <= field.right;
+}));
+
 test('workout tab records sets from one form and lists them by exercise below', async ({ page }) => {
     await expect(page.locator('.composer')).toBeHidden();
     await expect(page.locator('.routine-manager')).toBeHidden();
@@ -143,7 +150,7 @@ test('protein quick add, custom foods, goal and deletions persist', async ({ pag
     // A wide screen shows both cards at once and needs no switch.
     await expect(page.locator('#fitnessSwitch')).toBeHidden();
     await expect(page.locator('.workout-card')).toBeVisible();
-    await expect(page.locator('.protein-card')).toBeVisible();
+    await expect(page.locator('.diet-card .protein-section')).toBeVisible();
     await page.getByRole('button', { name: '닭가슴살 100g 23g 추가' }).click();
     await page.getByRole('button', { name: '닭가슴살 100g 23g 추가' }).click();
     await expect(page.locator('#proteinTotal')).toHaveText('46');
@@ -175,6 +182,119 @@ test('protein quick add, custom foods, goal and deletions persist', async ({ pag
     expect(data.protein.foods.map(food => food.name)).not.toContain('계란 1개');
 });
 
+test('sleep is recorded once a day from two clock times and measured against a goal', async ({ page }) => {
+    await expect(page.locator('.diet-card .sleep-section')).toBeVisible();
+    await expect(page.locator('#sleepTotal')).toHaveText('–');
+    await expect(page.locator('#sleepStatus')).toHaveText('아직 기록이 없어요');
+    await expect(page.locator('#sleepGoalButton')).toContainText('목표 7시간');
+    await expect(page.locator('#sleep-bedtime')).toHaveValue('23:00');
+    await expect(page.locator('#sleep-wake')).toHaveValue('07:00');
+    await expect(page.locator('#sleepPreview')).toHaveText('8시간');
+    await expect(page.locator('.sleep-form .fitness-label')).toContainText('어젯밤 → 오늘 아침');
+
+    // The ± buttons move to the next ten-minute mark, and the duration follows before recording.
+    await page.locator('#sleep-bedtime').fill('23:34');
+    await page.getByRole('button', { name: '잠든 시각 10분 늦추기' }).click();
+    await expect(page.locator('#sleep-bedtime')).toHaveValue('23:40');
+    await page.getByRole('button', { name: '일어난 시각 10분 늦추기' }).click();
+    await expect(page.locator('#sleep-wake')).toHaveValue('07:10');
+    await expect(page.locator('#sleepPreview')).toHaveText('7시간 30분');
+    await expect(page.locator('#sleepTotal')).toHaveText('–');
+    await page.locator('#recordSleepButton').click();
+    await expect(page.locator('#sleepTotal')).toHaveText('7시간 30분');
+    await expect(page.locator('#sleepStatus')).toHaveText('23:40 → 07:10 · 목표 달성!');
+    await expect(page.locator('.sleep-track')).toHaveAttribute('aria-valuenow', '100');
+    await expect(page.locator('#recordSleepButton')).toHaveText('수정 저장');
+    await expect(page.locator('#recordSleepButton')).toBeFocused();
+
+    // Recording again changes the day's one record; a bedtime after midnight counts from that morning.
+    await page.locator('#sleep-bedtime').fill('01:10');
+    await page.locator('#sleep-bedtime').press('Enter');
+    await expect(page.locator('#sleepTotal')).toHaveText('6시간');
+    await expect(page.locator('#sleepStatus')).toHaveText('01:10 → 07:10 · 목표보다 1시간 부족해요');
+    await expect(page.locator('.sleep-track')).toHaveAttribute('aria-valuenow', '86');
+    expect((await stored(page)).sleep.entries).toHaveLength(1);
+
+    // Missing or identical times are pointed out and the record stays as it was.
+    await page.locator('#sleep-wake').fill('');
+    await expect(page.locator('#sleepPreview')).toHaveText('–');
+    await page.locator('#recordSleepButton').click();
+    await expect(page.locator('#sleepError')).toHaveText('잠든 시각과 일어난 시각을 모두 입력해 주세요.');
+    await expect(page.locator('#sleep-wake')).toHaveAttribute('aria-invalid', 'true');
+    await expect(page.locator('#sleep-bedtime')).not.toHaveAttribute('aria-invalid', 'true');
+    await page.locator('#sleep-wake').fill('01:10');
+    await expect(page.locator('#sleepError')).toBeHidden();
+    await page.locator('#recordSleepButton').click();
+    await expect(page.locator('#sleepError')).toHaveText('잠든 시각과 일어난 시각이 같아요.');
+    await expect(page.locator('#sleepTotal')).toHaveText('6시간');
+    await page.locator('#sleep-wake').fill('07:10');
+
+    await page.locator('#sleepGoalButton').click();
+    await page.locator('#sleepGoalInput').fill('99');
+    await page.locator('#sleepGoalInput').press('Enter');
+    await expect(page.locator('#sleepGoalInput')).toBeFocused();
+    await page.locator('#sleepGoalInput').fill('5.5');
+    await page.locator('#sleepGoalInput').press('Enter');
+    await expect(page.locator('#sleepGoalButton')).toContainText('목표 5시간 30분');
+    await expect(page.locator('#sleepStatus')).toHaveText('01:10 → 07:10 · 목표 달성!');
+
+    // Each day has its own night; a day without one opens with the nearest night's times.
+    await page.locator('#fitnessPrevDay').click();
+    await expect(page.locator('#sleepStatus')).toHaveText('아직 기록이 없어요');
+    await expect(page.locator('.sleep-form .fitness-label')).toContainText('11/18 밤 → 11/19 아침');
+    await expect(page.locator('#sleep-bedtime')).toHaveValue('01:10');
+    await page.locator('#sleep-bedtime').fill('22:30');
+    await page.locator('#sleep-wake').fill('06:00');
+    await page.locator('#recordSleepButton').click();
+    await expect(page.locator('#sleepTotal')).toHaveText('7시간 30분');
+
+    await page.reload();
+    await expect(page.locator('#sleepTotal')).toHaveText('6시간');
+    await expect(page.locator('#sleepGoalButton')).toContainText('목표 5시간 30분');
+    await expect(page.locator('#sleep-bedtime')).toHaveValue('01:10');
+    let data = await stored(page);
+    expect(data.sleep.goal).toBe(330);
+    expect(data.sleep.entries.map(entry => [entry.date, entry.bedtime, entry.wake]).sort()).toEqual([
+        ['2026-11-19', '22:30', '06:00'],
+        ['2026-11-20', '01:10', '07:10']
+    ]);
+
+    // Deleting clears only that day and the form falls back to the night before.
+    await page.locator('.sleep-section').getByRole('button', { name: '삭제' }).click();
+    await expect(page.locator('#sleepStatus')).toHaveText('아직 기록이 없어요');
+    await expect(page.locator('#recordSleepButton')).toHaveText('수면 기록');
+    await expect(page.locator('#sleep-bedtime')).toHaveValue('22:30');
+    data = await stored(page);
+    expect(data.sleep.entries.map(entry => entry.date)).toEqual(['2026-11-19']);
+});
+
+test('sleep is the lower part of the diet card, and its two times share a row only where both fit', async ({ page }) => {
+    const layout = () => page.evaluate(() => {
+        const protein = document.querySelector('.protein-section');
+        const sleep = document.querySelector('.sleep-section');
+        const top = id => document.getElementById(id).getBoundingClientRect().top;
+        return {
+            panes: document.querySelectorAll('#fitnessPanes > .fitness-pane').length,
+            sameCard: sleep.parentElement === protein.parentElement && sleep.parentElement.matches('.fitness-card.diet-card'),
+            below: sleep.getBoundingClientRect().top >= protein.getBoundingClientRect().bottom,
+            sideBySide: Math.abs(top('sleep-bedtime') - top('sleep-wake')) < 1
+        };
+    });
+    await page.getByRole('button', { name: '닭가슴살 100g 23g 추가' }).click();
+    await page.locator('#recordSleepButton').click();
+    await expect(page.locator('#sleepTotal')).toHaveText('8시간');
+    await expect(page.locator('#proteinTotal')).toHaveText('23');
+
+    expect(await layout()).toEqual({ panes: 2, sameCard: true, below: true, sideBySide: true });
+    expect(await timesFit(page)).toBe(true);
+
+    await page.setViewportSize({ width: 920, height: 720 });
+    expect(await layout()).toEqual({ panes: 2, sameCard: true, below: true, sideBySide: false });
+    expect(await timesFit(page)).toBe(true);
+    await expect(page.locator('#fitnessSwitch')).toBeHidden();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
 test.describe('on a phone', () => {
     test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
@@ -194,8 +314,8 @@ test.describe('on a phone', () => {
     test('workout and diet sit side by side and switch with a swipe or the switch', async ({ page, context }) => {
         const workoutSwitch = page.locator('#fitnessSwitch-workout');
         const proteinSwitch = page.locator('#fitnessSwitch-protein');
+        await expect(page.locator('.fitness-switch-button')).toHaveText(['운동0세트', '식단·수면0/100g']);
         await expect(workoutSwitch).toHaveAttribute('aria-pressed', 'true');
-        await expect(proteinSwitch).toContainText('0/100g');
         await page.locator('.suggestion-chip', { hasText: '벤치프레스' }).click();
         await page.locator('#recordSetButton').click();
         await page.locator('#recordSetButton').click();
@@ -205,7 +325,6 @@ test.describe('on a phone', () => {
         let state = await paneState(page);
         expect(state).toMatchObject({ left: 0, inert: [false, true], pageFits: true });
         expect(state.height).toBe(state.shownHeight);
-        const workoutHeight = state.height;
 
         await proteinSwitch.click();
         await expect(proteinSwitch).toHaveAttribute('aria-pressed', 'true');
@@ -213,7 +332,6 @@ test.describe('on a phone', () => {
         state = await paneState(page);
         expect(state.left).toBe(state.width);
         expect(state.height).toBe(state.shownHeight);
-        expect(state.height).toBeLessThan(workoutHeight);
 
         // Recording on the diet card redraws the tab and stays on the diet card.
         await page.getByRole('button', { name: '닭가슴살 100g 23g 추가' }).click();
@@ -222,6 +340,21 @@ test.describe('on a phone', () => {
         await expect(proteinSwitch).toHaveAttribute('aria-pressed', 'true');
         state = await paneState(page);
         expect(state).toMatchObject({ left: state.width, inert: [true, false], pageFits: true });
+
+        // Sleep is further down the same card: recording it also stays there, with each time on its own row.
+        await page.locator('#recordSleepButton').click();
+        await expect(page.locator('#sleepTotal')).toHaveText('8시간');
+        await expect(page.locator('#recordSleepButton')).toHaveText('수정 저장');
+        await expect(proteinSwitch).toHaveAttribute('aria-pressed', 'true');
+        state = await paneState(page);
+        expect(state).toMatchObject({ left: state.width, inert: [true, false], pageFits: true });
+        expect(state.height).toBe(state.shownHeight);
+        expect(await timesFit(page)).toBe(true);
+        expect(await page.evaluate(() => {
+            const top = id => document.getElementById(id).getBoundingClientRect().top;
+            return top('sleep-wake') > top('sleep-bedtime');
+        })).toBe(true);
+        await page.evaluate(() => window.scrollTo(0, 0));
 
         // A real touch swipe goes back and forth.
         const cdp = await context.newCDPSession(page);

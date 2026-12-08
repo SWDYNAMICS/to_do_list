@@ -1,8 +1,8 @@
-// Workout and protein log. Sets are entered in one form and shown, grouped by exercise, in the day's log below it.
+// Workout, protein and sleep log. Sets are entered in one form and shown, grouped by exercise, in the day's log below it.
 (function initializeFitness() {
     const app = window.PlanApp;
     const { dom, state, announce } = app;
-    const { KINDS, LIMITS, NAME_MAX_LENGTH, SUGGESTED_EXERCISES, FitnessLog, mergeData } = window.FitnessModel;
+    const { KINDS, LIMITS, NAME_MAX_LENGTH, SUGGESTED_EXERCISES, FitnessLog, mergeData, sleepMinutes } = window.FitnessModel;
 
     const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
     const FIELDS = {
@@ -35,6 +35,8 @@
         draft: null, // the form's values, kept between records so the same set is one tap
         editingGoal: false,
         editingFoods: false,
+        editingSleepGoal: false,
+        sleepDraft: null, // the sleep form's times, kept through redraws until the day or its record changes
         pane: 'workout', // on phones only one of the two cards shows; the other is a swipe away
         renderPending: false,
         flashId: null
@@ -61,6 +63,11 @@
         return [set.minutes ? `${fmt(set.minutes)}분` : '', set.km ? `${fmt(set.km)}km` : ''].filter(Boolean).join(' · ');
     }
     const formatTime = iso => { const d = new Date(iso); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+    function formatDuration(minutes) {
+        const hours = Math.floor(minutes / 60);
+        const rest = minutes % 60;
+        return [hours ? `${hours}시간` : '', rest || !hours ? `${rest}분` : ''].filter(Boolean).join(' ');
+    }
 
     // --- Small DOM helpers. ---
     function h(tag, props = {}, ...children) {
@@ -96,12 +103,12 @@
             'aria-label': label, title: label, onclick }, icon(name));
     }
 
-    // --- Phones: the workout and diet cards sit side by side and are swiped between. ---
+    // --- Phones: the workout card and the diet card (protein, with sleep below it) sit side by side and are swiped between. ---
     // The cards form a horizontal scroll-snap strip, so the page follows the finger natively.
     // Once it settles, the strip is only as tall as the card shown and the other card is inert.
     const PANES = [
         { key: 'workout', label: '운동' },
-        { key: 'protein', label: '식단' }
+        { key: 'protein', label: '식단·수면' }
     ];
     const stacked = window.matchMedia('(max-width: 900px)');
     const paneIndex = key => Math.max(0, PANES.findIndex(pane => pane.key === key));
@@ -217,7 +224,7 @@
             protein: `${fmt(state.fitness.proteinTotal(date))}/${state.fitness.proteinGoal}g`
         };
         const current = paneIndex(ui.pane);
-        return h('div', { id: 'fitnessSwitch', class: 'fitness-switch', role: 'group', 'aria-label': '운동과 식단 전환',
+        return h('div', { id: 'fitnessSwitch', class: 'fitness-switch', role: 'group', 'aria-label': '운동과 식단·수면 전환',
             style: `--pane-progress: ${current}` },
         PANES.map((pane, index) => h('button', {
             type: 'button',
@@ -448,7 +455,9 @@
             renderPaneSwitch(date),
             h('div', { id: 'fitnessPanes', class: 'fitness-panes' },
                 h('div', { id: 'fitnessPane-workout', class: 'fitness-pane' }, renderWorkout(date)),
-                h('div', { id: 'fitnessPane-protein', class: 'fitness-pane' }, renderProtein(date)))
+                // One card holds the day's protein and, below a divider, last night's sleep.
+                h('div', { id: 'fitnessPane-protein', class: 'fitness-pane' },
+                    h('div', { class: 'fitness-card diet-card' }, renderProtein(date), renderSleep(date))))
         );
         setupPanes();
         ui.flashId = null;
@@ -967,7 +976,7 @@
         const gramsInput = h('input', { id: 'proteinGrams', type: 'number', inputMode: 'decimal', min: LIMITS.grams.min, max: LIMITS.grams.max, step: 'any', placeholder: 'g' });
         const saveFood = h('input', { id: 'proteinSaveFood', type: 'checkbox', checked: true });
 
-        return h('section', { class: 'fitness-card protein-card', 'aria-labelledby': 'proteinTitle' },
+        return h('section', { class: 'protein-section', 'aria-labelledby': 'proteinTitle' },
             h('div', { class: 'fitness-card-head' },
                 h('h3', { id: 'proteinTitle', text: '단백질' }),
                 h('button', {
@@ -1038,6 +1047,177 @@
                         render({ id: 'proteinGrams' });
                         announce('단백질 기록을 삭제했습니다.');
                     }, { class: 'is-danger' })))) : h('p', { class: 'fitness-empty', text: '아직 기록이 없어요.' }));
+    }
+
+    // --- Sleep: one record a day, filed under the day it ended. Shown in the lower part of the diet card. ---
+    const SLEEP_STEP = 10; // minutes per press of a time's ± buttons
+    const SLEEP_FIELDS = [{ key: 'bedtime', label: '잠든 시각' }, { key: 'wake', label: '일어난 시각' }];
+    const SLEEP_ERRORS = {
+        missing: '잠든 시각과 일어난 시각을 모두 입력해 주세요.',
+        same: '잠든 시각과 일어난 시각이 같아요.'
+    };
+    const isClock = value => /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+    const toClock = minutes => `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
+    const fromClock = time => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+
+    function sleepDraftFor(date) {
+        const entry = state.fitness.sleepOn(date);
+        const key = `${date}|${entry ? `${entry.id}|${entry.bedtime}|${entry.wake}` : ''}`;
+        if (ui.sleepDraft?.key !== key) ui.sleepDraft = { key, values: state.fitness.nextSleepTimes(date) };
+        return ui.sleepDraft.values;
+    }
+
+    function showSleepError(message) {
+        const element = document.getElementById('sleepError');
+        if (!element) return;
+        element.textContent = message;
+        element.hidden = !message;
+    }
+
+    // Shows what the two times add up to before anything is recorded.
+    function updateSleepPreview(values) {
+        const preview = document.getElementById('sleepPreview');
+        if (!preview) return;
+        const minutes = sleepMinutes(values.bedtime, values.wake);
+        preview.textContent = minutes ? formatDuration(minutes) : '–';
+    }
+
+    function renderTimeStepper(field, values) {
+        const changed = () => {
+            values[field.key] = input.value;
+            document.querySelectorAll('.time-input').forEach(item => item.removeAttribute('aria-invalid'));
+            showSleepError('');
+            updateSleepPreview(values);
+        };
+        const input = h('input', { id: `sleep-${field.key}`, class: 'time-input', type: 'time', value: values[field.key], oninput: changed });
+        // ± moves to the next ten-minute mark and wraps past midnight.
+        const step = direction => {
+            const now = fromClock(isClock(input.value) ? input.value : state.fitness.nextSleepTimes(currentDate())[field.key]);
+            const next = direction > 0 ? Math.floor(now / SLEEP_STEP) * SLEEP_STEP + SLEEP_STEP : Math.ceil(now / SLEEP_STEP) * SLEEP_STEP - SLEEP_STEP;
+            input.value = toClock((next + 1440) % 1440);
+            changed();
+        };
+        return h('div', { class: 'set-field' },
+            h('label', { for: input.id, class: 'set-field-label', text: field.label }),
+            h('div', { class: 'stepper' },
+                iconButton('minus', `${field.label} ${SLEEP_STEP}분 앞당기기`, () => step(-1), { class: 'stepper-button' }),
+                h('span', { class: 'stepper-value' }, input),
+                iconButton('plus', `${field.label} ${SLEEP_STEP}분 늦추기`, () => step(1), { class: 'stepper-button' })));
+    }
+
+    function saveSleep(date, form) {
+        const values = sleepDraftFor(date);
+        const result = state.fitness.setSleep(date, values.bedtime, values.wake);
+        if (!result) {
+            const inputs = [...form.querySelectorAll('.time-input')];
+            const empty = inputs.filter(input => !isClock(input.value));
+            const message = empty.length ? SLEEP_ERRORS.missing : SLEEP_ERRORS.same;
+            (empty.length ? empty : inputs).forEach(input => input.setAttribute('aria-invalid', 'true'));
+            showSleepError(message);
+            announce(message);
+            (empty[0] || inputs[0])?.focus();
+            return;
+        }
+        persist();
+        render({ id: 'recordSleepButton' });
+        const duration = formatDuration(FitnessLog.sleepMinutes(result.entry));
+        announce(result.created ? `수면 ${duration} 기록했습니다.` : `수면 기록을 ${duration}으로 고쳤습니다.`);
+    }
+
+    function renderSleepGoalForm() {
+        const { min, max } = LIMITS.sleepGoal;
+        const close = () => { ui.editingSleepGoal = false; render({ id: 'sleepGoalButton' }); };
+        const input = h('input', { id: 'sleepGoalInput', type: 'number', inputMode: 'decimal', min: min / 60, max: max / 60, step: 0.5,
+            value: Math.round((state.fitness.sleepGoal / 60) * 100) / 100,
+            onkeydown: event => { if (event.key === 'Escape') { event.preventDefault(); close(); } } });
+        return h('form', {
+            class: 'inline-form',
+            novalidate: true,
+            onsubmit: event => {
+                event.preventDefault();
+                if (state.fitness.setSleepGoal(Number(input.value) * 60) === null) {
+                    announce(`목표는 ${min / 60}~${max / 60}시간 사이로 입력해 주세요.`);
+                    input.focus();
+                    return;
+                }
+                persist();
+                close();
+                announce(`하루 수면 목표를 ${formatDuration(state.fitness.sleepGoal)}으로 바꿨습니다.`);
+            }
+        },
+        h('label', { for: 'sleepGoalInput', class: 'fitness-label', text: '하루 목표 (시간)' }),
+        input,
+        h('button', { type: 'submit', class: 'fitness-primary', text: '저장' }),
+        h('button', { type: 'button', class: 'fitness-text-button', text: '취소', onclick: close }));
+    }
+
+    // "7시간 30분" with the numbers large and the units small.
+    function durationParts(minutes) {
+        return formatDuration(minutes).split(/(\d+)/).filter(Boolean)
+            .map(part => /\d/.test(part) ? part : h('span', { class: 'sleep-unit', text: part.trim() }))
+            .flatMap((part, index) => index && typeof part === 'string' ? [' ', part] : [part]);
+    }
+
+    function renderSleep(date) {
+        const log = state.fitness;
+        const entry = log.sleepOn(date);
+        const total = FitnessLog.sleepMinutes(entry);
+        const goal = log.sleepGoal;
+        const percent = Math.min(100, Math.round((total / goal) * 100));
+        const values = sleepDraftFor(date);
+        const draftMinutes = sleepMinutes(values.bedtime, values.wake);
+        const night = date === todayKey() ? '어젯밤 → 오늘 아침' : `${shortDate(shiftKey(date, -1))} 밤 → ${shortDate(date)} 아침`;
+        const status = !entry ? '아직 기록이 없어요'
+            : `${entry.bedtime} → ${entry.wake} · ${total >= goal ? '목표 달성!' : `목표보다 ${formatDuration(goal - total)} 부족해요`}`;
+
+        const form = h('form', {
+            id: 'sleepForm',
+            class: 'sleep-form',
+            novalidate: true,
+            onsubmit: event => { event.preventDefault(); saveSleep(date, form); }
+        },
+        h('p', { class: 'fitness-label', text: `${night} · 일어난 날에 기록돼요` }),
+        h('div', { class: 'sleep-fields' }, SLEEP_FIELDS.map(field => renderTimeStepper(field, values))),
+        h('p', { class: 'sleep-preview' },
+            h('span', { text: '수면 시간' }),
+            h('output', { id: 'sleepPreview', for: 'sleep-bedtime sleep-wake', text: draftMinutes ? formatDuration(draftMinutes) : '–' })),
+        h('p', { id: 'sleepError', class: 'fitness-error', role: 'alert', hidden: true }),
+        h('div', { class: 'set-form-actions' },
+            h('button', { type: 'submit', id: 'recordSleepButton', class: 'record-button' },
+                entry ? '수정 저장' : [icon('plus'), '수면 기록']),
+            entry ? h('button', {
+                type: 'button',
+                class: 'fitness-text-button is-danger',
+                text: '삭제',
+                onclick: () => {
+                    state.fitness.removeSleep(date);
+                    persist();
+                    render({ id: 'recordSleepButton' });
+                    announce('수면 기록을 삭제했습니다.');
+                }
+            }) : null));
+
+        return h('section', { class: 'sleep-section', 'aria-labelledby': 'sleepTitle' },
+            h('div', { class: 'fitness-card-head' },
+                h('h3', { id: 'sleepTitle', text: '수면' }),
+                h('button', {
+                    type: 'button',
+                    id: 'sleepGoalButton',
+                    class: 'goal-button',
+                    'aria-expanded': String(ui.editingSleepGoal),
+                    'aria-label': `하루 수면 목표 ${formatDuration(goal)} 수정`,
+                    onclick: () => { ui.editingSleepGoal = !ui.editingSleepGoal; render({ id: ui.editingSleepGoal ? 'sleepGoalInput' : 'sleepGoalButton', select: true }); }
+                }, `목표 ${formatDuration(goal)}`, icon('edit'))),
+            ui.editingSleepGoal ? renderSleepGoalForm() : null,
+            h('div', { class: `sleep-meter${!entry ? ' is-empty' : total >= goal ? ' is-done' : ''}` },
+                h('p', { class: 'sleep-numbers' },
+                    h('strong', { id: 'sleepTotal' }, entry ? durationParts(total) : '–'),
+                    h('span', { text: `/ ${formatDuration(goal)}` })),
+                h('div', { class: 'sleep-track', role: 'progressbar', 'aria-label': '수면 목표 달성률',
+                    'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(percent) },
+                h('span', { style: `width: ${percent}%` })),
+                h('p', { id: 'sleepStatus', class: 'sleep-status', text: status })),
+            form);
     }
 
     // Called once the stored log has loaded.
