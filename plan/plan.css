@@ -583,6 +583,7 @@ input::placeholder {
 }
 
 .rename-chain-button,
+.pin-chain-button,
 .chain-heading .delete-chain-button {
     display: inline-grid;
     flex-shrink: 0;
@@ -599,6 +600,7 @@ input::placeholder {
 }
 
 .rename-chain-button svg,
+.pin-chain-button svg,
 .chain-heading .delete-chain-button svg,
 .action-button svg,
 .note-action svg {
@@ -620,6 +622,21 @@ input::placeholder {
 .chain-heading .delete-chain-button:hover {
     color: var(--danger);
     background: var(--danger-soft);
+}
+
+/* A pinned line sits above the rest; its pin stays filled in the primary color. */
+.pin-chain-button:hover {
+    color: var(--primary);
+    background: rgba(var(--primary-rgb), 0.08);
+}
+
+.pin-chain-button[aria-pressed="true"] {
+    color: var(--primary);
+    background: rgba(var(--primary-rgb), 0.1);
+}
+
+.pin-chain-button[aria-pressed="true"] svg {
+    fill: currentColor;
 }
 
 .rename-chain-form {
@@ -2176,6 +2193,7 @@ input::placeholder {
     }
 
     .rename-chain-button,
+    .pin-chain-button,
     .chain-heading .delete-chain-button {
         width: 40px;
         height: 40px;

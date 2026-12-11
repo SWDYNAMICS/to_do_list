@@ -198,7 +198,9 @@
         note: 'M5 5h14v10H10l-5 4V5zM9 9h6M9 12h3',
         edit: 'M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4',
         delete: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6',
-        deleteThrough: 'M8 4h12v12M4 8h12v12H4zM8 12l4 4M12 12l-4 4'
+        deleteThrough: 'M8 4h12v12M4 8h12v12H4zM8 12l4 4M12 12l-4 4',
+        // The pin's body is one subpath, so a pinned line can fill it.
+        pin: 'M8 3h8M9.5 3v6.5L6.5 13v1.5h11V13l-3-3.5V3M12 14.5V21'
     };
 
     function setIcon(button, name, tooltip) {
@@ -470,7 +472,7 @@
             '삭제',
             'action-button delete-button',
             () => {
-                const categoryChains = state.plans.getChains(chain.category);
+                const categoryChains = state.plans.getOrderedChains(chain.category);
                 const chainIndex = categoryChains.findIndex(itemChain => itemChain.id === chain.id);
                 const nextFocusNodeId = node.next || chain.findPrevious(node.id)?.id || null;
                 const isLastNode = chain.toArray().length === 1;
@@ -484,7 +486,7 @@
                 let focusChainId = null;
 
                 if (!chain.toArray().length) {
-                    const remainingChains = state.plans.getChains(chain.category);
+                    const remainingChains = state.plans.getOrderedChains(chain.category);
                     focusNodeKey = null;
                     focusChainId = remainingChains[chainIndex]?.id
                         || remainingChains[chainIndex - 1]?.id
@@ -512,7 +514,7 @@
                 const count = nodes.findIndex(item => item.id === node.id) + 1;
                 if (!count) return;
                 if (count > 1 && !window.confirm(`처음부터 ‘${node.text}’까지 ${count}개 계획을 삭제할까요?\n삭제한 계획은 메모와 함께 삭제 내역에 남습니다.`)) return;
-                const chainIndex = state.plans.getChains(chain.category).findIndex(itemChain => itemChain.id === chain.id);
+                const chainIndex = state.plans.getOrderedChains(chain.category).findIndex(itemChain => itemChain.id === chain.id);
                 const removed = state.plans.removeThrough(chain.id, node.id);
                 if (!removed) return;
 
@@ -521,7 +523,7 @@
                 if (state.plans.findChain(chain.id)) {
                     focusNodeKey = getNodeKey(chain.id, chain.head);
                 } else {
-                    const remainingChains = state.plans.getChains(chain.category);
+                    const remainingChains = state.plans.getOrderedChains(chain.category);
                     focusChainId = remainingChains[chainIndex]?.id
                         || remainingChains[chainIndex - 1]?.id
                         || null;
@@ -699,12 +701,12 @@
             '라인 전체 삭제',
             'delete-chain-button',
             () => {
-                const categoryChains = state.plans.getChains(chain.category);
+                const categoryChains = state.plans.getOrderedChains(chain.category);
                 const currentIndex = categoryChains.findIndex(itemChain => itemChain.id === chain.id);
                 const removed = state.plans.removeChain(chain.id);
                 if (!removed) return;
 
-                const remainingChains = state.plans.getChains(chain.category);
+                const remainingChains = state.plans.getOrderedChains(chain.category);
                 const nextFocusId = remainingChains[currentIndex]?.id
                     || remainingChains[currentIndex - 1]?.id
                     || null;
@@ -718,7 +720,24 @@
         deleteChainButton.setAttribute('aria-label', `${title.textContent} 전체 삭제`);
         setIcon(deleteChainButton, 'delete', '라인 전체 삭제');
 
-        headingActions.append(...[count, app.til.createButton(chain, title.textContent), deleteChainButton].filter(Boolean));
+        // Pinning moves the line to the top; focus follows it there so the page shows where it went.
+        const pinned = Boolean(chain.pinnedAt);
+        section.classList.toggle('is-pinned', pinned);
+        const pinButton = createActionButton('맨 위에 고정', 'pin-chain-button', () => {
+            chain.setPinned(!pinned);
+            closeOpenForms();
+            savePlans();
+            render({ focusElementId: `pin-${chain.id}` });
+            announce(pinned
+                ? `‘${title.textContent}’ 라인의 고정을 풀었습니다.`
+                : `‘${title.textContent}’ 라인을 맨 위에 고정했습니다.`);
+        });
+        pinButton.id = `pin-${chain.id}`;
+        pinButton.setAttribute('aria-pressed', String(pinned));
+        pinButton.setAttribute('aria-label', `${title.textContent} 맨 위에 고정`);
+        setIcon(pinButton, 'pin', pinned ? '고정 풀기' : '맨 위에 고정');
+
+        headingActions.append(...[count, pinButton, app.til.createButton(chain, title.textContent), deleteChainButton].filter(Boolean));
         heading.append(titleGroup, headingActions);
 
         const viewport = document.createElement('div');
@@ -766,8 +785,9 @@
         updateCategoryUI();
         app.routines.render();
         dom.planLines.replaceChildren();
-        categoryChains.forEach((chain, index) => {
-            dom.planLines.appendChild(createChainSection(chain, index));
+        // Pinned lines come first, but each keeps the number of its stored place.
+        state.plans.getOrderedChains(state.activeCategory).forEach(chain => {
+            dom.planLines.appendChild(createChainSection(chain, categoryChains.indexOf(chain)));
         });
 
         dom.emptyState.hidden = categoryChains.length > 0;

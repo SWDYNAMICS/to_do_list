@@ -55,6 +55,10 @@
         return typeof value === 'string' ? value.trim().slice(0, 80) : '';
     }
 
+    function normalizePinnedAt(value) {
+        return typeof value === 'string' && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null;
+    }
+
     class LinkedPlan {
         constructor(id = createId(), head = null, nodes = [], category = 'personal', createdAt = null, name = '') {
             this.id = isValidId(id) ? id : createId();
@@ -62,6 +66,7 @@
             this.createdAt = normalizeCreatedAt(createdAt);
             this.name = normalizeChainName(name);
             this.category = normalizeCategory(category);
+            this.pinnedAt = null; // when the line was pinned to the top; null when it is not
             this.nodes = new Map(nodes.map(node => [node.id, node]));
             this.repairLinks();
         }
@@ -90,7 +95,14 @@
                 }));
 
             const head = isValidId(data.head) ? data.head : null;
-            return new LinkedPlan(data.id, head, nodes, data.category, data.createdAt, data.name);
+            const chain = new LinkedPlan(data.id, head, nodes, data.category, data.createdAt, data.name);
+            chain.pinnedAt = normalizePinnedAt(data.pinnedAt);
+            return chain;
+        }
+
+        setPinned(pinned) {
+            this.pinnedAt = pinned ? new Date().toISOString() : null;
+            return this;
         }
 
         createNode(text) {
@@ -316,6 +328,7 @@
                 category: this.category,
                 createdAt: this.createdAt,
                 name: this.name,
+                ...(this.pinnedAt && { pinnedAt: this.pinnedAt }),
                 nodes: this.toArray()
             };
         }
@@ -438,9 +451,18 @@
             return this.deletedChains.splice(index, 1)[0];
         }
 
+        // Stored order, newest line first; unnamed lines are numbered by it, so pinning never renumbers them.
         getChains(category) {
             const normalizedCategory = normalizeCategory(category);
             return this.chains.filter(chain => chain.category === normalizedCategory);
+        }
+
+        // Display order: pinned lines on top, the most recently pinned first, then the rest in stored order.
+        getOrderedChains(category) {
+            const chains = this.getChains(category);
+            const pinned = chains.filter(chain => chain.pinnedAt)
+                .sort((a, b) => b.pinnedAt.localeCompare(a.pinnedAt));
+            return [...pinned, ...chains.filter(chain => !chain.pinnedAt)];
         }
 
         getAllNodes(category = null) {
