@@ -2,7 +2,8 @@
 (function initializeFitness() {
     const app = window.PlanApp;
     const { dom, state, announce } = app;
-    const { KINDS, LIMITS, NAME_MAX_LENGTH, SUGGESTED_EXERCISES, FitnessLog, mergeData, sleepMinutes } = window.FitnessModel;
+    const { CATEGORIES, KINDS, LIMITS, NAME_MAX_LENGTH, SUGGESTED_EXERCISES, FitnessLog, mergeData, sleepMinutes } = window.FitnessModel;
+    const CATEGORY_KEYS = Object.keys(CATEGORIES);
 
     const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
     const FIELDS = {
@@ -28,6 +29,8 @@
         loaded: false,
         date: null, // null follows today, even across midnight
         exerciseId: null,
+        category: null, // the open body-part tab; null follows the chosen exercise
+        sorting: null, // exercise ids listed while 기타 is being sorted, fixed so rows stay put
         addingExercise: false,
         renaming: false,
         showHistory: false,
@@ -536,20 +539,115 @@
     function renderWorkout(date) {
         const log = state.fitness;
         const exercises = log.orderedExercises();
-        if (!log.findExercise(ui.exerciseId)) ui.exerciseId = exercises[0]?.id || null;
-        const adding = ui.addingExercise || !exercises.length;
-        const current = !adding && ui.exerciseId ? log.findExercise(ui.exerciseId) : null;
+        let chosen = log.findExercise(ui.exerciseId);
+        // The tab opens on the chosen (else the latest) exercise's part; picking another tab picks its latest exercise.
+        if (!ui.category) ui.category = (chosen || exercises[0])?.category || CATEGORY_KEYS[0];
+        const inTab = exercises.filter(item => item.category === ui.category);
+        if (chosen?.category !== ui.category) chosen = inTab[0] || null;
+        ui.exerciseId = chosen?.id || null;
+        const sorting = ui.category === 'other' && ui.sorting ? ui.sorting : null;
+        const adding = !sorting && (ui.addingExercise || !inTab.length);
+        const current = sorting || adding ? null : chosen;
 
         return h('section', { class: 'fitness-card workout-card', 'aria-labelledby': 'workoutTitle' },
             h('div', { class: 'fitness-card-head' },
                 h('h3', { id: 'workoutTitle', text: '운동' }),
                 h('p', { class: 'fitness-summary', text: summaryText(date) })),
             h('div', { class: 'workout-entry' },
-                exercises.length ? renderExerciseChips(exercises, date, adding) : null,
-                adding ? renderExerciseForm(exercises.length > 0) : null,
-                current ? renderEntry(current, date) : null),
+                renderCategoryTabs(),
+                h('div', { id: 'exerciseCategoryPanel', class: 'category-panel', role: 'tabpanel', 'aria-labelledby': `exerciseCategory-${ui.category}` },
+                    sorting ? renderSortPanel(sorting) : [
+                        inTab.length ? renderExerciseChips(inTab, date, adding) : null,
+                        ui.category === 'other' && inTab.length && !adding ? h('button', {
+                            type: 'button',
+                            id: 'sortOtherButton',
+                            class: 'fitness-text-button sort-other-button',
+                            text: '다른 부위로 옮기기',
+                            onclick: () => {
+                                ui.sorting = inTab.map(item => item.id);
+                                ui.renaming = false;
+                                ui.editingSetId = null;
+                                render({ id: `sort-${inTab[0].id}-other` });
+                            }
+                        }) : null,
+                        adding ? renderExerciseForm(inTab.length > 0) : null,
+                        current ? renderEntry(current, date) : null
+                    ])),
             renderDayLog(date),
             current ? renderHistory(current, date) : null);
+    }
+
+    // --- Body-part tabs: one part's exercises at a time. ---
+    function showCategory(key) {
+        if (key !== ui.category) {
+            ui.category = key;
+            ui.exerciseId = null;
+            ui.addingExercise = false;
+            ui.renaming = false;
+            ui.showHistory = false;
+            ui.editingSetId = null;
+            ui.sorting = null;
+        }
+        render({ id: `exerciseCategory-${key}` });
+    }
+
+    function renderCategoryTabs() {
+        return h('div', { class: 'category-tabs', role: 'tablist', 'aria-label': '운동 부위' },
+            CATEGORY_KEYS.map((key, index) => h('button', {
+                type: 'button',
+                id: `exerciseCategory-${key}`,
+                class: 'category-tab',
+                role: 'tab',
+                'aria-selected': String(key === ui.category),
+                'aria-controls': 'exerciseCategoryPanel',
+                tabIndex: key === ui.category ? 0 : -1,
+                text: CATEGORIES[key],
+                onclick: () => showCategory(key),
+                onkeydown: event => {
+                    const last = CATEGORY_KEYS.length - 1;
+                    const next = { ArrowRight: index === last ? 0 : index + 1, ArrowLeft: index === 0 ? last : index - 1, Home: 0, End: last }[event.key];
+                    if (next === undefined) return;
+                    event.preventDefault();
+                    showCategory(CATEGORY_KEYS[next]);
+                }
+            })));
+    }
+
+    function moveExercise(exercise, category, focusId) {
+        if (exercise.category === category || !state.fitness.setExerciseCategory(exercise.id, category)) return;
+        persist();
+        render({ id: focusId });
+        announce(`${exercise.name} 종목을 ${CATEGORIES[category]} 탭으로 옮겼습니다.`);
+    }
+
+    // 기타 holds whatever its name did not place; each row moves one exercise and stays put afterwards,
+    // so the next row never slides under the finger and a wrong tap is undone in place.
+    function renderSortPanel(ids) {
+        const exercises = ids.map(id => state.fitness.findExercise(id)).filter(Boolean);
+        return h('div', { class: 'category-sort' },
+            h('div', { class: 'category-sort-head' },
+                h('h4', { id: 'categorySortTitle', text: '기타 종목 정리' }),
+                h('p', { text: '부위를 누르면 그 탭으로 옮겨져요.' })),
+            exercises.length ? h('ul', { class: 'category-sort-list', 'aria-labelledby': 'categorySortTitle' }, exercises.map(exercise =>
+                h('li', { class: 'category-sort-row' },
+                    h('span', { id: `sortName-${exercise.id}`, class: 'category-sort-name', text: exercise.name }),
+                    h('div', { class: 'category-sort-options', role: 'group', 'aria-labelledby': `sortName-${exercise.id}` },
+                        CATEGORY_KEYS.map(key => h('button', {
+                            type: 'button',
+                            id: `sort-${exercise.id}-${key}`,
+                            class: 'category-sort-option',
+                            'aria-pressed': String(exercise.category === key),
+                            text: CATEGORIES[key],
+                            onclick: () => moveExercise(exercise, key, `sort-${exercise.id}-${key}`)
+                        }))))))
+                : h('p', { class: 'log-empty', text: '옮길 종목이 없어요.' }),
+            h('button', {
+                type: 'button',
+                id: 'categorySortDone',
+                class: 'fitness-primary category-sort-done',
+                text: '완료',
+                onclick: () => { ui.sorting = null; render({ id: 'exerciseCategory-other' }); }
+            }));
     }
 
     function renderExerciseChips(exercises, date, adding) {
@@ -586,33 +684,41 @@
             }));
     }
 
-    function addExercise(name, kind) {
-        const result = state.fitness.addExercise(name, kind);
+    // A new exercise joins the open tab; a name that already exists opens that exercise in its own tab.
+    function addExercise(name, kind, category) {
+        const result = state.fitness.addExercise(name, kind, category);
         if (!result) {
             announce('종목 이름을 입력해 주세요.');
             document.getElementById('exerciseName')?.focus();
             return;
         }
-        ui.exerciseId = result.exercise.id;
+        const { exercise, created } = result;
+        ui.exerciseId = exercise.id;
+        ui.category = exercise.category;
         ui.addingExercise = false;
         ui.editingSetId = null;
-        if (result.created) persist();
+        if (created) persist();
         render({ id: 'recordSetButton' });
-        announce(result.created ? `${result.exercise.name} 종목을 추가했습니다.` : `${result.exercise.name} 종목이 이미 있어 선택했습니다.`);
+        announce(created ? `${exercise.name} 종목을 ${CATEGORIES[exercise.category]} 탭에 추가했습니다.`
+            : `${exercise.name} 종목이 ${CATEGORIES[exercise.category]} 탭에 이미 있어 선택했습니다.`);
     }
 
+    // Names not among the suggestions, so the hint never repeats a chip right below it.
+    const NAME_EXAMPLES = { chest: '케이블 크로스오버', back: '티바 로우', legs: '핵 스쿼트', shoulders: '아놀드 프레스', arms: '프리처 컬', other: '줄넘기' };
+
     function renderExerciseForm(cancellable) {
+        const category = ui.category;
         const existing = new Set(state.fitness.exercises.map(item => item.name));
-        const suggestions = SUGGESTED_EXERCISES.filter(item => !existing.has(item.name));
-        const input = h('input', { id: 'exerciseName', type: 'text', maxLength: NAME_MAX_LENGTH, placeholder: '예: 벤치프레스', autocomplete: 'off' });
+        const suggestions = SUGGESTED_EXERCISES.filter(item => item.category === category && !existing.has(item.name));
+        const input = h('input', { id: 'exerciseName', type: 'text', maxLength: NAME_MAX_LENGTH, placeholder: `예: ${NAME_EXAMPLES[category]}`, autocomplete: 'off' });
         const form = h('form', {
             class: 'exercise-form',
             onsubmit: event => {
                 event.preventDefault();
-                addExercise(input.value, form.querySelector('input[name="exerciseKind"]:checked')?.value || 'weight');
+                addExercise(input.value, form.querySelector('input[name="exerciseKind"]:checked')?.value || 'weight', category);
             }
         },
-        h('label', { for: 'exerciseName', class: 'fitness-label', text: '새 종목' }),
+        h('label', { for: 'exerciseName', class: 'fitness-label', text: `새 ${CATEGORIES[category]} 종목` }),
         h('div', { class: 'exercise-form-row' },
             input,
             h('button', { type: 'submit', class: 'fitness-primary', text: '추가' })),
@@ -627,7 +733,7 @@
             h('div', { class: 'suggestion-chips' }, suggestions.map(item => h('button', {
                 type: 'button',
                 class: 'suggestion-chip',
-                onclick: () => addExercise(item.name, item.kind)
+                onclick: () => addExercise(item.name, item.kind, item.category)
             }, item.name, h('span', { text: KINDS[item.kind].label }))))) : null,
         cancellable ? h('button', {
             type: 'button',
@@ -807,7 +913,7 @@
                     h('span', { class: 'kind-badge', text: KINDS[exercise.kind].label }),
                     editing ? h('span', { class: 'editing-badge', text: `${label} 수정 중` }) : null),
                 editing ? null : h('div', { class: 'exercise-card-actions' },
-                    iconButton('edit', `${exercise.name} 이름 수정`, () => { ui.renaming = !ui.renaming; render({ id: ui.renaming ? 'renameExercise' : 'renameExerciseButton', select: true }); },
+                    iconButton('edit', `${exercise.name} 이름·부위 수정`, () => { ui.renaming = !ui.renaming; render({ id: ui.renaming ? 'renameExercise' : 'renameExerciseButton', select: true }); },
                         { id: 'renameExerciseButton', 'aria-expanded': String(ui.renaming) }),
                     iconButton('delete', `${exercise.name} 종목 삭제`, () => removeExercise(exercise), { class: 'is-danger' }))),
             ui.renaming && !editing ? renderRenameForm(exercise) : null,
@@ -819,6 +925,8 @@
     function startEditing(exercise, set) {
         if (ui.editingSetId === set.id) return stopEditing(`log-set-${set.id}`);
         ui.exerciseId = exercise.id;
+        ui.category = exercise.category;
+        ui.sorting = null;
         ui.addingExercise = false;
         ui.renaming = false;
         ui.editingSetId = set.id;
@@ -898,32 +1006,48 @@
         ui.exerciseId = null;
         ui.editingSetId = null;
         persist();
-        render({ id: 'addExerciseToggle' });
+        // The last exercise of a tab leaves no chips, so focus returns to the tab itself.
+        const left = state.fitness.exercises.some(item => item.category === ui.category);
+        render({ id: left ? 'addExerciseToggle' : `exerciseCategory-${ui.category}` });
         announce(`${exercise.name} 종목을 삭제했습니다.`);
     }
 
+    // Edits the name and the tab together; moving to another tab opens that tab with the exercise still chosen.
     function renderRenameForm(exercise) {
-        const input = h('input', { id: 'renameExercise', type: 'text', maxLength: NAME_MAX_LENGTH, value: exercise.name, autocomplete: 'off',
-            onkeydown: event => { if (event.key === 'Escape') { event.preventDefault(); ui.renaming = false; render({ id: 'renameExerciseButton' }); } } });
-        return h('form', {
-            class: 'inline-form',
+        const cancel = () => { ui.renaming = false; render({ id: 'renameExerciseButton' }); };
+        const onkeydown = event => { if (event.key === 'Escape') { event.preventDefault(); cancel(); } };
+        const input = h('input', { id: 'renameExercise', type: 'text', maxLength: NAME_MAX_LENGTH, value: exercise.name, autocomplete: 'off', onkeydown });
+        const form = h('form', {
+            class: 'exercise-edit-form',
             onsubmit: event => {
                 event.preventDefault();
+                const category = form.querySelector('input[name="exerciseCategory"]:checked')?.value || exercise.category;
+                const moved = category !== exercise.category;
+                const renamed = input.value.trim() !== exercise.name;
                 if (!state.fitness.renameExercise(exercise.id, input.value)) {
                     announce(input.value.trim() ? '같은 이름의 종목이 이미 있습니다.' : '종목 이름을 입력해 주세요.');
                     input.focus();
                     return;
                 }
+                state.fitness.setExerciseCategory(exercise.id, category);
                 ui.renaming = false;
+                ui.category = category;
                 persist();
                 render({ id: 'renameExerciseButton' });
-                announce('종목 이름을 바꿨습니다.');
+                announce(moved ? `${exercise.name} 종목을 ${CATEGORIES[category]} 탭으로 옮겼습니다.` : renamed ? '종목 이름을 바꿨습니다.' : '바뀐 내용이 없습니다.');
             }
         },
-        h('label', { for: 'renameExercise', class: 'visually-hidden', text: '종목 이름' }),
+        h('label', { for: 'renameExercise', class: 'fitness-label', text: '이름' }),
         input,
-        h('button', { type: 'submit', class: 'fitness-primary', text: '저장' }),
-        h('button', { type: 'button', class: 'fitness-text-button', text: '취소', onclick: () => { ui.renaming = false; render({ id: 'renameExerciseButton' }); } }));
+        h('span', { id: 'editCategoryLabel', class: 'fitness-label', text: '부위' }),
+        h('div', { class: 'category-options', role: 'radiogroup', 'aria-labelledby': 'editCategoryLabel' },
+            CATEGORY_KEYS.map(key => h('label', { class: 'category-option' },
+                h('input', { type: 'radio', id: `editCategory-${key}`, name: 'exerciseCategory', value: key, checked: key === exercise.category, onkeydown }),
+                h('span', { text: CATEGORIES[key] })))),
+        h('div', { class: 'exercise-edit-actions' },
+            h('button', { type: 'submit', class: 'fitness-primary', text: '저장' }),
+            h('button', { type: 'button', class: 'fitness-text-button', text: '취소', onclick: cancel })));
+        return form;
     }
 
     // --- Protein ---

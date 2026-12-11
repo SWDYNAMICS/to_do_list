@@ -30,7 +30,7 @@ test('workout tab records sets from one form and lists them by exercise below', 
     await expect(page.locator('#planTitle')).toHaveText('운동 기록');
     await expect(page.locator('.log-empty')).toBeVisible();
 
-    await page.locator('.suggestion-chip', { hasText: '벤치프레스' }).click();
+    await page.locator('.suggestion-chip', { hasText: /^벤치프레스/ }).click();
     await expect(page.locator('#recordSetButton')).toBeFocused();
     await expect(page.locator('#recordSetButton')).toHaveText('1세트 기록');
     await expect(page.locator('#entry-weight')).toHaveValue('20');
@@ -89,10 +89,11 @@ test('workout tab records sets from one form and lists them by exercise below', 
     await expect(page.locator('#recordSetButton')).toHaveText('3세트 기록');
 
     // Exercises are grouped in the order they were first done today.
-    await page.locator('#addExerciseToggle').click();
+    await page.locator('#exerciseCategory-back').click();
     await page.locator('.suggestion-chip', { hasText: '풀업' }).click();
     await page.locator('#recordSetButton').click();
-    await page.locator('.exercise-chip', { hasText: '벤치프레스' }).click();
+    await page.locator('#exerciseCategory-chest').click();
+    await expect(page.locator('.exercise-chip[aria-pressed="true"]')).toContainText('벤치프레스');
     await page.locator('#recordSetButton').click();
     await expect(page.locator('.log-group h5')).toHaveText(['벤치프레스', '풀업']);
     await expect(page.locator('.log-group').first().locator('.log-set')).toHaveCount(3);
@@ -110,6 +111,7 @@ test('workout tab records sets from one form and lists them by exercise below', 
 });
 
 test('past days can be logged, show in the week strip and seed the next session', async ({ page }) => {
+    await page.locator('#exerciseCategory-back').click();
     await page.locator('.suggestion-chip', { hasText: '풀업' }).click();
     await expect(page.locator('#fitnessNextDay')).toBeDisabled();
     await expect(page.locator('#fitness-day-2026-11-22')).toBeDisabled();
@@ -144,6 +146,97 @@ test('past days can be logged, show in the week strip and seed the next session'
     await page.getByRole('button', { name: '풀업 종목 삭제' }).click();
     expect((await stored(page)).sets).toHaveLength(0);
     await expect(page.locator('.exercise-form')).toBeVisible();
+});
+
+// A log saved before body-part tabs existed: no exercise has a category yet.
+const logWithoutCategories = () => ({
+    version: 1,
+    exercises: [
+        ['bench', '벤치프레스', 'weight'], ['legcurl', '레그컬', 'weight'], ['raise', '행잉 레그레이즈', 'reps'],
+        ['swing', '케틀벨 스윙', 'weight'], ['upright', '업라이트 로우', 'weight'], ['run', '러닝', 'cardio']
+    ].map(([id, name, kind], index) => ({ id, name, kind, createdAt: `2026-11-0${index + 1}T00:00:00.000Z` })),
+    sets: [
+        { id: 's1', exerciseId: 'bench', date: '2026-11-18', weight: 60, reps: 10, at: '2026-11-18T10:00:00.000Z' },
+        { id: 's2', exerciseId: 'legcurl', date: '2026-11-19', weight: 30, reps: 12, at: '2026-11-19T10:00:00.000Z' }
+    ],
+    protein: { goal: 100, foods: [], entries: [] }
+});
+
+const chipNames = page => page.locator('.exercise-chip:not(.exercise-chip-add) .exercise-chip-name');
+
+test('exercises are picked by body-part tab, and ones saved before tabs are sorted by name', async ({ page }) => {
+    await page.evaluate(data => localStorage.setItem('fitnessLog.v1', JSON.stringify(data)), logWithoutCategories());
+    await page.reload();
+
+    // The tab opens on the latest exercise's part and lists only that part.
+    await expect(page.locator('.category-tab')).toHaveText(['가슴', '등', '하체', '어깨', '팔', '기타']);
+    await expect(page.locator('#exerciseCategory-legs')).toHaveAttribute('aria-selected', 'true');
+    await expect(chipNames(page)).toHaveText(['레그컬']);
+    await expect(page.locator('.exercise-card h4')).toHaveText('레그컬');
+
+    await page.locator('#exerciseCategory-legs').focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(page.locator('#exerciseCategory-shoulders')).toBeFocused();
+    await expect(page.locator('#exerciseCategory-shoulders')).toHaveAttribute('aria-selected', 'true');
+    await expect(chipNames(page)).toHaveText(['업라이트 로우']);
+    await page.keyboard.press('End');
+    await expect(page.locator('#exerciseCategory-other')).toBeFocused();
+    await expect(chipNames(page)).toHaveText(['행잉 레그레이즈', '케틀벨 스윙', '러닝']);
+
+    // 기타 is sorted in one list whose rows stay put, so a wrong tap is fixed in place.
+    await page.locator('#sortOtherButton').click();
+    await expect(page.locator('#sort-raise-other')).toBeFocused();
+    await expect(page.locator('.category-sort-name')).toHaveText(['행잉 레그레이즈', '케틀벨 스윙', '러닝']);
+    await expect(page.locator('#sort-swing-other')).toHaveAttribute('aria-pressed', 'true');
+    await page.locator('#sort-swing-chest').click();
+    await page.locator('#sort-swing-legs').click();
+    await expect(page.locator('#sort-swing-legs')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#sort-swing-chest')).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.locator('#sort-swing-legs')).toBeFocused();
+    await expect(page.locator('.category-sort-name')).toHaveText(['행잉 레그레이즈', '케틀벨 스윙', '러닝']);
+    await page.locator('#categorySortDone').click();
+    await expect(page.locator('#exerciseCategory-other')).toBeFocused();
+    await expect(chipNames(page)).toHaveText(['행잉 레그레이즈', '러닝']);
+    await page.locator('#exerciseCategory-legs').click();
+    await expect(chipNames(page)).toHaveText(['레그컬', '케틀벨 스윙']);
+
+    // The pencil edits the name and the part together, and the exercise stays chosen in its new tab.
+    await page.locator('#exerciseCategory-shoulders').click();
+    await page.getByRole('button', { name: '업라이트 로우 이름·부위 수정' }).click();
+    await expect(page.locator('#editCategory-shoulders')).toBeChecked();
+    await page.locator('#renameExercise').fill('바벨 업라이트 로우');
+    await page.locator('.category-option', { has: page.locator('#editCategory-back') }).click();
+    await page.getByRole('button', { name: '저장' }).click();
+    await expect(page.locator('#exerciseCategory-back')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('.exercise-card h4')).toHaveText('바벨 업라이트 로우');
+
+    // An empty tab opens its add form with that part's suggestions; a typed name joins the open tab.
+    await page.locator('#exerciseCategory-shoulders').click();
+    await expect(page.locator('label[for="exerciseName"]')).toHaveText('새 어깨 종목');
+    await expect(page.locator('.suggestion-chip').first()).toContainText('오버헤드프레스');
+    await page.locator('#exerciseName').fill('머신 프레스');
+    await page.locator('#exerciseName').press('Enter');
+    await expect(page.locator('#exerciseCategory-shoulders')).toHaveAttribute('aria-selected', 'true');
+    await expect(chipNames(page)).toHaveText(['머신 프레스']);
+
+    // A name that already exists opens that exercise in its own tab.
+    await page.locator('#addExerciseToggle').click();
+    await page.locator('#exerciseName').fill('벤치프레스');
+    await page.locator('#exerciseName').press('Enter');
+    await expect(page.locator('#exerciseCategory-chest')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('.exercise-card h4')).toHaveText('벤치프레스');
+
+    // Editing a set from the day's log opens its exercise's tab.
+    await page.locator('#recordSetButton').click();
+    await page.locator('#exerciseCategory-legs').click();
+    await logSets(page).first().click();
+    await expect(page.locator('#exerciseCategory-chest')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('.editing-badge')).toHaveText('1세트 수정 중');
+
+    expect(Object.fromEntries((await stored(page)).exercises.map(item => [item.name, item.category]))).toEqual({
+        '벤치프레스': 'chest', '레그컬': 'legs', '행잉 레그레이즈': 'other', '케틀벨 스윙': 'legs',
+        '바벨 업라이트 로우': 'back', '러닝': 'other', '머신 프레스': 'shoulders'
+    });
 });
 
 test('protein quick add, custom foods, goal and deletions persist', async ({ page }) => {
@@ -316,7 +409,7 @@ test.describe('on a phone', () => {
         const proteinSwitch = page.locator('#fitnessSwitch-protein');
         await expect(page.locator('.fitness-switch-button')).toHaveText(['운동0세트', '식단·수면0/100g']);
         await expect(workoutSwitch).toHaveAttribute('aria-pressed', 'true');
-        await page.locator('.suggestion-chip', { hasText: '벤치프레스' }).click();
+        await page.locator('.suggestion-chip', { hasText: /^벤치프레스/ }).click();
         await page.locator('#recordSetButton').click();
         await page.locator('#recordSetButton').click();
         await expect(workoutSwitch).toContainText('2세트');
@@ -372,5 +465,28 @@ test.describe('on a phone', () => {
         state = await paneState(page);
         expect(state.height).toBe(state.shownHeight);
         expect(state.pageFits).toBe(true);
+    });
+
+    test('the six body-part tabs and the sorting list fit a phone without scrolling sideways', async ({ page }) => {
+        await page.evaluate(data => localStorage.setItem('fitnessLog.v1', JSON.stringify(data)), logWithoutCategories());
+        await page.reload();
+        // Every label shows whole, and the tabs and each row of parts stay inside the entry box.
+        const fits = () => page.evaluate(() => {
+            const box = document.querySelector('.workout-entry').getBoundingClientRect();
+            const inside = element => {
+                const rect = element.getBoundingClientRect();
+                return rect.left >= box.left && rect.right <= box.right;
+            };
+            const buttons = [...document.querySelectorAll('.category-tab, .category-sort-option')];
+            return buttons.length > 0
+                && buttons.every(button => button.scrollWidth <= button.clientWidth && inside(button))
+                && document.documentElement.scrollWidth <= innerWidth;
+        });
+        await expect(page.locator('.category-tab')).toHaveCount(6);
+        expect(await fits()).toBe(true);
+        await page.locator('#exerciseCategory-other').click();
+        await page.locator('#sortOtherButton').click();
+        await expect(page.locator('.category-sort-option')).toHaveCount(18);
+        expect(await fits()).toBe(true);
     });
 });

@@ -575,6 +575,183 @@
     padding-top: 12px;
 }
 
+/* Body-part tabs head the entry box; below them only the open part's exercises show. */
+.category-tabs {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 3px;
+    padding: 3px;
+    border-radius: 12px;
+    background: rgba(var(--ink-rgb), 0.06);
+}
+
+.category-tab {
+    min-width: 0;
+    min-height: 34px;
+    padding: 0 2px;
+    border: 0;
+    border-radius: 9px;
+    color: var(--muted);
+    background: transparent;
+    font-size: 13px;
+    font-weight: 650;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.category-tab:hover {
+    color: var(--ink);
+}
+
+.category-tab[aria-selected="true"] {
+    color: var(--ink);
+    background: var(--raised);
+    box-shadow: var(--shadow-sm);
+    font-weight: 750;
+}
+
+.category-panel {
+    display: grid;
+    gap: 12px;
+}
+
+.sort-other-button {
+    justify-self: start;
+    margin: -4px 0 0 -8px;
+    color: var(--primary);
+}
+
+/* 기타's sorting list: one row per exercise, its part picked from six small buttons. */
+.category-sort {
+    display: grid;
+    gap: 12px;
+}
+
+.category-sort-head {
+    display: grid;
+    gap: 2px;
+}
+
+.category-sort-head h4 {
+    font-size: 15px;
+    font-weight: 700;
+}
+
+.category-sort-head p {
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.category-sort-list {
+    display: grid;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.category-sort-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    padding: 10px 0;
+    border-top: 1px solid var(--hairline);
+}
+
+.category-sort-name {
+    flex: 1 1 120px;
+    min-width: 0;
+    font-size: 14px;
+    font-weight: 650;
+    overflow-wrap: anywhere;
+}
+
+.category-sort-options,
+.category-options {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 4px;
+}
+
+.category-sort-options {
+    flex: 0 1 312px;
+}
+
+.category-sort-option,
+.category-option {
+    position: relative;
+    display: grid;
+    min-width: 0;
+    min-height: 34px;
+    place-items: center;
+    padding: 0 2px;
+    border: 1px solid var(--hairline);
+    border-radius: 9px;
+    color: var(--ink);
+    background: var(--surface);
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.category-sort-option:hover,
+.category-option:hover {
+    border-color: rgba(var(--primary-rgb), 0.45);
+}
+
+.category-sort-option[aria-pressed="true"] {
+    border-color: var(--primary);
+    color: var(--on-primary);
+    background: var(--primary);
+}
+
+.category-sort-done {
+    justify-self: end;
+    min-width: 96px;
+}
+
+/* Name and part of the chosen exercise, edited from its pencil button. */
+.exercise-edit-form {
+    display: grid;
+    gap: 8px;
+    padding: 12px;
+    border-radius: 12px;
+    background: var(--surface);
+    box-shadow: inset 0 0 0 1px var(--hairline);
+}
+
+.exercise-edit-form .fitness-label {
+    margin-top: 2px;
+}
+
+.category-option input {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.category-option:has(input:checked) {
+    border-color: var(--primary);
+    color: var(--primary);
+    background: rgba(var(--primary-rgb), 0.07);
+    box-shadow: inset 0 0 0 1px var(--primary);
+}
+
+.category-option:has(input:focus-visible) {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+}
+
+.exercise-edit-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 4px;
+}
+
 .exercise-card.is-editing .exercise-card-title h4 {
     color: var(--primary);
 }
@@ -1436,6 +1613,25 @@
     .exercise-chip,
     .food-chip {
         min-height: 40px;
+    }
+
+    .category-tab {
+        min-height: 40px;
+    }
+
+    .category-sort-option,
+    .category-option {
+        min-height: 40px;
+    }
+
+    /* Under the name, the six parts take the whole row. */
+    .category-sort-options {
+        flex-basis: 100%;
+    }
+
+    .category-sort-done {
+        justify-self: stretch;
+        min-height: 44px;
     }
 
     .fitness-text-button {

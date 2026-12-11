@@ -251,3 +251,59 @@ test('sleep recorded on two devices merges to one record per day', () => {
     assert.equal(untouched.sleepGoal, 400);
     assert.equal(untouched.sleepEntries.length, 3);
 });
+
+test('exercises saved without a body part are sorted by name, and the rest go to 기타', () => {
+    const { guessCategory, SUGGESTED_EXERCISES, CATEGORIES } = context.window.FitnessModel;
+    const names = [
+        ['벤치프레스', 'weight', 'chest'], ['플랫 벤치프레스', 'weight', 'chest'], ['인클라인 덤벨컬', 'weight', 'arms'],
+        ['레그컬', 'weight', 'legs'], ['행잉 레그레이즈', 'reps', 'other'], ['루마니안 데드리프트', 'weight', 'legs'],
+        ['데드리프트', 'weight', 'back'], ['시티드 로우', 'weight', 'back'], ['업라이트 로우', 'weight', 'shoulders'],
+        ['리어 델트 플라이', 'weight', 'shoulders'], ['오버헤드 트라이셉스 익스텐션', 'weight', 'arms'],
+        ['Lat Pulldown', 'weight', 'back'], ['케틀벨 스윙', 'weight', 'other'], ['로잉머신', 'cardio', 'other']
+    ];
+    names.forEach(([name, kind, category]) => assert.equal(guessCategory(name, kind), category, name));
+
+    // Every tab has suggestions, each filed where its own name would be sorted.
+    assert.deepEqual(plain([...new Set(SUGGESTED_EXERCISES.map(item => item.category))]), Object.keys(CATEGORIES));
+    SUGGESTED_EXERCISES.forEach(item => assert.equal(guessCategory(item.name, item.kind), item.category, item.name));
+
+    // A stored part is kept, a missing or unknown one is guessed, and the result is saved with it.
+    const log = FitnessLog.fromData({ exercises: [
+        { id: 'a', name: '데드리프트', kind: 'weight', category: 'legs' },
+        { id: 'b', name: '데드리프트 2', kind: 'weight', category: 'abs' },
+        { id: 'c', name: '사이드 레터럴 레이즈', kind: 'weight' }
+    ] });
+    assert.deepEqual(plain(log.toData().exercises.map(item => item.category)), ['legs', 'back', 'shoulders']);
+
+    // A new exercise joins the tab it was added from; without one its name decides.
+    assert.equal(log.addExercise('머신 프레스', 'weight', 'shoulders').exercise.category, 'shoulders');
+    assert.equal(log.addExercise('바벨컬', 'weight').exercise.category, 'arms');
+    assert.equal(log.addExercise('바벨컬', 'weight', 'chest').exercise.category, 'arms');
+    assert.equal(log.addExercise('줄넘기', 'cardio', 'abs').exercise.category, 'other');
+    assert.equal(log.setExerciseCategory('c', 'back').category, 'back');
+    assert.equal(log.setExerciseCategory('c', 'abs'), null);
+    assert.equal(log.setExerciseCategory('missing', 'back'), null);
+});
+
+test('a part changed on one device survives a save from another', () => {
+    const { mergeData } = context.window.FitnessModel;
+    // The server still holds exercises from before tabs, so each device guesses the same parts.
+    const base = { version: 1, exercises: [
+        { id: 'swing', name: '케틀벨 스윙', kind: 'weight', createdAt: '2026-11-01T00:00:00.000Z' },
+        { id: 'bench', name: '벤치프레스', kind: 'weight', createdAt: '2026-11-02T00:00:00.000Z' }
+    ], sets: [] };
+
+    const phone = FitnessLog.fromData(plain(base));
+    phone.setExerciseCategory('swing', 'legs');
+    const computer = FitnessLog.fromData(plain(base));
+    computer.addSet('bench', '2026-11-20', { weight: 60, reps: 10 });
+
+    const merged = FitnessLog.fromData(mergeData(base, phone.toData(), computer.toData()));
+    assert.equal(merged.findExercise('swing').category, 'legs');
+    assert.equal(merged.findExercise('bench').category, 'chest');
+    assert.equal(merged.sets.length, 1);
+
+    // The computer, saving next with nothing moved, keeps the phone's choice.
+    const later = FitnessLog.fromData(mergeData(base, computer.toData(), merged.toData()));
+    assert.equal(later.findExercise('swing').category, 'legs');
+});

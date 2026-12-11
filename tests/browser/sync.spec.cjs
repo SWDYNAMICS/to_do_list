@@ -59,7 +59,7 @@ test.beforeEach(async ({ page }) => {
 
 test('workout saves merge with records another device saved, and failed saves are retried', async ({ page }) => {
     await page.locator('#fitnessTab').click();
-    await page.locator('.suggestion-chip', { hasText: '벤치프레스' }).click();
+    await page.locator('.suggestion-chip', { hasText: /^벤치프레스/ }).click();
     await page.locator('#recordSetButton').click();
     await expect(page.locator('#fitnessSync')).toContainText('서버에 저장됨');
 
@@ -93,6 +93,7 @@ test('workout saves merge with records another device saved, and failed saves ar
 
 test('typing in the entry form is not interrupted when another device changes the log', async ({ page }) => {
     await page.locator('#fitnessTab').click();
+    await page.locator('#exerciseCategory-legs').click();
     await page.locator('.suggestion-chip', { hasText: '스쿼트' }).click();
     await page.locator('#entry-weight').click();
     await editCloud(page, 'fitness', `data.protein.entries.push({ id: 'pc', date: '2026-11-20', grams: 40, label: 'PC', at: '2026-11-20T11:00:00.000Z' });`);
@@ -128,6 +129,7 @@ test('returning to an open plan tab loads plans saved on another device', async 
 
 test('a workout change whose save never finished is sent on the next visit', async ({ page }) => {
     await page.locator('#fitnessTab').click();
+    await page.locator('#exerciseCategory-back').click();
     await page.locator('.suggestion-chip', { hasText: '풀업' }).click();
     await page.locator('#recordSetButton').click();
     await expect(page.locator('#fitnessSync')).toContainText('서버에 저장됨');

@@ -26,11 +26,55 @@
         sleepGoal: { min: 60, max: 960, decimals: 0 } // minutes
     });
 
+    // Fixed body-part tabs, in display order. Anything else, cardio and core included, is 기타.
+    const CATEGORIES = Object.freeze({
+        chest: '가슴', back: '등', legs: '하체', shoulders: '어깨', arms: '팔', other: '기타'
+    });
+
+    // Name keywords that sort an exercise saved without a tab. Groups are checked in this order,
+    // so 레그레이즈 is not 하체, 레그컬 is not 팔, 업라이트 로우 is not 등 and 플랫 벤치 is not 등.
+    const CATEGORY_KEYWORDS = Object.freeze([
+        ['other', ['플랭크', '크런치', '레그레이즈', '싯업', '윗몸', '복근', '할로우', '러시안트위스트', '롤아웃', '버피',
+            '러닝', '달리기', '조깅', '걷기', '사이클', '자전거', '스피닝', '수영', '줄넘기', '천국의계단', '트레드밀',
+            'plank', 'crunch', 'legraise', 'situp', 'running', 'cycling', 'bike']],
+        ['legs', ['스쿼트', '런지', '레그', '힙', '둔근', '글루트', '카프', '종아리', '루마니안', '스티프', '굿모닝', '스텝업',
+            '어덕션', '어브덕션', '노르딕', 'squat', 'lunge', 'leg', 'rdl', 'hipthrust', 'calf']],
+        ['arms', ['컬', '이두', '삼두', '트라이셉', '바이셉', '푸시다운', '푸쉬다운', '프레스다운', '킥백', '스컬크러셔',
+            'curl', 'tricep', 'bicep', 'pushdown', 'kickback']],
+        ['shoulders', ['오버헤드', '숄더', '밀리터리', '레터럴', '래터럴', '사레레', '프론트레이즈', '리어델트', '리버스플라이',
+            '리버스펙덱', '페이스풀', '업라이트', '아놀드', '슈러그', '비하인드넥', 'ohp', 'shoulder', 'lateral', 'facepull',
+            'upright', 'shrug']],
+        ['back', ['데드리프트', '로우', '풀업', '턱걸이', '친업', '풀다운', '랫풀', '렛풀', '백익스텐션', '하이퍼익스텐션', '풀오버',
+            'deadlift', 'pullup', 'chinup', 'pulldown']],
+        ['chest', ['벤치', '체스트', '플라이', '펙덱', '딥스', '푸시업', '푸쉬업', '팔굽혀', '크로스오버', '덤벨프레스', '인클라인',
+            '디클라인', 'bench', 'chest', 'pushup', 'dips']]
+    ].map(([category, words]) => Object.freeze([category, Object.freeze(words)])));
+
+    // Cardio always goes to 기타; other names are matched without spaces, and unknown ones go to 기타.
+    function guessCategory(name, kind) {
+        if (kind === 'cardio') return 'other';
+        const key = normalizeName(name).toLocaleLowerCase('ko-KR').replace(/[\s_·-]/g, '');
+        const match = CATEGORY_KEYWORDS.find(([, words]) => words.some(word => key.includes(word)));
+        return match ? match[0] : 'other';
+    }
+
+    const readCategory = (value, name, kind) => Object.hasOwn(CATEGORIES, value) ? value : guessCategory(name, kind);
+
+    // Offered when a tab's add form opens, a few per tab.
     const SUGGESTED_EXERCISES = Object.freeze([
-        ['벤치프레스', 'weight'], ['스쿼트', 'weight'], ['데드리프트', 'weight'],
-        ['오버헤드프레스', 'weight'], ['바벨로우', 'weight'], ['랫풀다운', 'weight'],
-        ['풀업', 'reps'], ['푸시업', 'reps'], ['러닝', 'cardio'], ['사이클', 'cardio']
-    ].map(([name, kind]) => Object.freeze({ name, kind })));
+        ['벤치프레스', 'weight', 'chest'], ['인클라인 벤치프레스', 'weight', 'chest'], ['덤벨 플라이', 'weight', 'chest'],
+        ['딥스', 'reps', 'chest'], ['푸시업', 'reps', 'chest'],
+        ['데드리프트', 'weight', 'back'], ['바벨로우', 'weight', 'back'], ['랫풀다운', 'weight', 'back'],
+        ['시티드 로우', 'weight', 'back'], ['풀업', 'reps', 'back'],
+        ['스쿼트', 'weight', 'legs'], ['레그프레스', 'weight', 'legs'], ['런지', 'weight', 'legs'],
+        ['레그컬', 'weight', 'legs'], ['레그 익스텐션', 'weight', 'legs'],
+        ['오버헤드프레스', 'weight', 'shoulders'], ['사이드 레터럴 레이즈', 'weight', 'shoulders'],
+        ['페이스풀', 'weight', 'shoulders'], ['리어 델트 플라이', 'weight', 'shoulders'],
+        ['바벨컬', 'weight', 'arms'], ['해머컬', 'weight', 'arms'], ['트라이셉스 푸시다운', 'weight', 'arms'],
+        ['스컬크러셔', 'weight', 'arms'],
+        ['러닝', 'cardio', 'other'], ['사이클', 'cardio', 'other'], ['크런치', 'reps', 'other'],
+        ['행잉 레그레이즈', 'reps', 'other']
+    ].map(([name, kind, category]) => Object.freeze({ name, kind, category })));
 
     // Values for the very first row of an exercise with no history.
     const DEFAULT_SET_VALUES = Object.freeze({
@@ -142,14 +186,20 @@
                 return item => item && isValidId(item.id) && !seen.has(item.id) && seen.add(item.id);
             };
 
+            // Exercises saved before tabs existed have no category; they are sorted by name.
             const exercises = (Array.isArray(data.exercises) ? data.exercises : [])
                 .filter(unique())
-                .map(item => ({
-                    id: item.id,
-                    name: normalizeName(item.name),
-                    kind: Object.hasOwn(KINDS, item.kind) ? item.kind : 'weight',
-                    createdAt: normalizeTime(item.createdAt) || new Date(0).toISOString()
-                }))
+                .map(item => {
+                    const name = normalizeName(item.name);
+                    const kind = Object.hasOwn(KINDS, item.kind) ? item.kind : 'weight';
+                    return {
+                        id: item.id,
+                        name,
+                        kind,
+                        category: readCategory(item.category, name, kind),
+                        createdAt: normalizeTime(item.createdAt) || new Date(0).toISOString()
+                    };
+                })
                 .filter(item => item.name);
             const kinds = new Map(exercises.map(item => [item.id, item.kind]));
 
@@ -232,15 +282,29 @@
             return this.exercises.find(item => item.name.toLocaleLowerCase('ko-KR') === key) || null;
         }
 
-        // Adding an existing name returns that exercise instead of creating a duplicate.
-        addExercise(name, kind = 'weight') {
+        // Adding an existing name returns that exercise, in whichever tab it is, instead of creating a duplicate.
+        // Without a tab the name decides it.
+        addExercise(name, kind = 'weight', category = null) {
             const cleanName = normalizeName(name);
             if (!cleanName || !Object.hasOwn(KINDS, kind)) return null;
             const existing = this.findExerciseByName(cleanName);
             if (existing) return { exercise: existing, created: false };
-            const exercise = { id: createId(), name: cleanName, kind, createdAt: new Date().toISOString() };
+            const exercise = {
+                id: createId(),
+                name: cleanName,
+                kind,
+                category: readCategory(category, cleanName, kind),
+                createdAt: new Date().toISOString()
+            };
             this.exercises.push(exercise);
             return { exercise, created: true };
+        }
+
+        setExerciseCategory(exerciseId, category) {
+            const exercise = this.findExercise(exerciseId);
+            if (!exercise || !Object.hasOwn(CATEGORIES, category)) return null;
+            exercise.category = category;
+            return exercise;
         }
 
         renameExercise(exerciseId, name) {
@@ -526,6 +590,8 @@
     window.FitnessModel = Object.freeze({
         mergeData,
         sleepMinutes,
+        guessCategory,
+        CATEGORIES,
         KINDS,
         LIMITS,
         NAME_MAX_LENGTH,
